@@ -1,0 +1,365 @@
+import { BookOpen, Globe, Plus, Search, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { HeadlessRenderMode } from '../core/headlessClient';
+import type { BrowserTab, ProxyMode } from '../core/types';
+import { useUiLang } from '../core/uiLang';
+import { isSearchUrl, parseSearchUrl } from '../core/urlUtils';
+
+export type AppMode = ProxyMode;
+
+export interface TabPreviewMeta {
+  image?: string | null;
+  excerpt?: string | null;
+}
+
+interface TabStripProps {
+  tabs: BrowserTab[];
+  activeTabId: string;
+  mode: ProxyMode;
+  headlessRenderMode?: HeadlessRenderMode;
+  isHome?: boolean;
+  isSolidChrome?: boolean;
+  activeWallpaperThumb?: string;
+  tabPreviews?: Record<string, TabPreviewMeta>;
+  onSelectTab: (id: string) => void;
+  onCreateTab: () => void;
+  onCloseTab: (id: string) => void;
+}
+
+interface HoverState {
+  tabId: string;
+  left: number;
+  top: number;
+}
+
+function getTabModeIndicator(
+  proxyMode: ProxyMode,
+  headlessRenderMode: HeadlessRenderMode
+): { dotClass: string; iconClass: string; ringClass: string; label: string } {
+  if (proxyMode === 'browser') {
+    return {
+      dotClass: 'bg-sky-300/90',
+      iconClass: 'text-sky-300/90',
+      ringClass: 'border-t-sky-200',
+      label: 'SyrEngine',
+    };
+  }
+  if (proxyMode === 'browser_plus') {
+    return {
+      dotClass: 'bg-violet-300/90',
+      iconClass: 'text-violet-300/90',
+      ringClass: 'border-t-violet-200',
+      label: 'SyrScram',
+    };
+  }
+  if (proxyMode === 'reader') {
+    return {
+      dotClass: 'bg-black ring-1 ring-white/45',
+      iconClass: 'text-white/90',
+      ringClass: 'border-t-white/70',
+      label: 'Reader',
+    };
+  }
+  if (proxyMode === 'headless') {
+    return headlessRenderMode === 'screenshot'
+      ? {
+          dotClass: 'bg-amber-200/90',
+          iconClass: 'text-amber-200/90',
+          ringClass: 'border-t-amber-100',
+          label: 'Headless (Screenshot)',
+        }
+      : {
+          dotClass: 'bg-emerald-300/90',
+          iconClass: 'text-emerald-300/90',
+          ringClass: 'border-t-emerald-200',
+          label: 'Headless (DOM)',
+        };
+  }
+  return {
+    dotClass: 'bg-white/90',
+    iconClass: 'text-white/90',
+    ringClass: 'border-t-white',
+    label: 'HTML',
+  };
+}
+
+function extractHostname(rawUrl: string): string {
+  if (!rawUrl) return '';
+  if (isSearchUrl(rawUrl)) {
+    const parsed = parseSearchUrl(rawUrl);
+    return parsed ? `Search · ${parsed.query}` : 'Search';
+  }
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, '');
+  } catch {
+    return rawUrl.slice(0, 48);
+  }
+}
+
+export function TabStrip({
+  tabs,
+  activeTabId,
+  mode,
+  headlessRenderMode = 'dom',
+  isHome = false,
+  isSolidChrome = false,
+  activeWallpaperThumb,
+  tabPreviews = {},
+  onSelectTab,
+  onCreateTab,
+  onCloseTab,
+}: TabStripProps) {
+  const [lang] = useUiLang();
+  const isJa = lang === 'ja';
+  const [hover, setHover] = useState<HoverState | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+
+  const clearHover = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setHover(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Dismiss hover card cleanly when active tab switches or tab list shrinks
+  useEffect(() => {
+    if (hover && (hover.tabId === activeTabId || !tabs.some((t) => t.id === hover.tabId))) {
+      clearHover();
+    }
+  }, [activeTabId, clearHover, hover, tabs]);
+
+  const scheduleHover = useCallback(
+    (tabId: string, el: HTMLElement) => {
+      if (tabId === activeTabId) {
+        clearHover();
+        return;
+      }
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+      const rect = el.getBoundingClientRect();
+      const cardWidth = 236;
+      const clampedLeft = Math.min(
+        Math.max(8, rect.left),
+        Math.max(8, window.innerWidth - cardWidth - 8)
+      );
+      const top = Math.max(38, rect.bottom + 8);
+      hoverTimerRef.current = window.setTimeout(() => {
+        setHover({ tabId, left: clampedLeft, top });
+        hoverTimerRef.current = null;
+      }, 240);
+    },
+    [activeTabId, clearHover]
+  );
+
+  const hoveredTab = hover ? tabs.find((t) => t.id === hover.tabId) ?? null : null;
+  const hoveredIsSearch = hoveredTab ? hoveredTab.proxySrc === 'search' || isSearchUrl(hoveredTab.currentUrl) : false;
+  const hoveredIsHome = hoveredTab ? !hoveredTab.proxySrc : false;
+  const hoveredMode = hoveredTab
+    ? hoveredIsSearch
+      ? mode
+      : (hoveredTab.proxyMode ?? mode)
+    : mode;
+  const hoveredIndicator = getTabModeIndicator(hoveredMode, headlessRenderMode);
+  const hoveredMeta = hoveredTab ? tabPreviews[hoveredTab.id] : undefined;
+  const hoveredHost = hoveredTab
+    ? hoveredIsHome
+      ? isJa
+        ? 'Syrtis ホーム'
+        : 'Syrtis Home'
+      : extractHostname(hoveredTab.currentUrl)
+    : '';
+
+  return (
+    <div
+      className={`flex h-8 shrink-0 items-end gap-1.5 border-b px-2 transition-colors duration-300 ${
+        isHome
+          ? 'border-white/[0.08] bg-neutral-950/22 backdrop-blur-md backdrop-saturate-125'
+          : isSolidChrome
+            ? 'border-white/[0.12] bg-neutral-950'
+            : 'border-white/[0.16] bg-neutral-950/46 backdrop-blur-xl backdrop-saturate-150'
+      }`}
+      role="tablist"
+      aria-label="Browser tabs"
+    >
+      <div
+        className="flex h-full min-w-0 flex-1 items-end gap-1 overflow-x-auto"
+        onScroll={clearHover}
+      >
+        {tabs.map((tab) => {
+          const isActive = tab.id === activeTabId;
+          const isSearchTab = tab.proxySrc === 'search';
+          const tabMode = isSearchTab ? mode : (tab.proxyMode ?? mode);
+          const indicator = getTabModeIndicator(tabMode, headlessRenderMode);
+          return (
+            <div
+              key={tab.id}
+              onMouseEnter={(e) => scheduleHover(tab.id, e.currentTarget)}
+              onMouseLeave={clearHover}
+              className={`group relative flex w-[212px] shrink-0 items-center px-2.5 text-[11.5px] transition-colors ${
+                isActive
+                  ? isHome
+                    ? 'h-[27px] rounded-t-md border border-b-0 border-white/[0.16] bg-neutral-950/38 font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                    : isSolidChrome
+                      ? 'h-[27px] rounded-t-md border border-b-0 border-white/[0.16] bg-neutral-900 font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                      : 'h-[27px] rounded-t-md border border-b-0 border-white/[0.20] bg-neutral-950/56 font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] [text-shadow:0_1px_2px_rgba(0,0,0,0.45)]'
+                  : 'mb-[3px] h-[23px] rounded-md text-white/75 [text-shadow:0_1px_2px_rgba(0,0,0,0.4)] hover:bg-white/[0.12] hover:text-white'
+              }`}
+            >
+              <span
+                className="relative mr-2 flex h-3.5 w-3.5 shrink-0 items-center justify-center"
+                title={indicator.label}
+                aria-hidden="true"
+              >
+                {tab.isLoading && (
+                  <span
+                    className={`absolute inset-0 animate-spin rounded-full border-[1.5px] border-white/20 ${indicator.ringClass}`}
+                  />
+                )}
+                {isSearchTab ? (
+                  <Search
+                    className={`shrink-0 transition-all duration-150 ${indicator.iconClass} ${
+                      tab.isLoading ? 'h-[8px] w-[8px]' : 'h-[11px] w-[11px]'
+                    }`}
+                  />
+                ) : (
+                  <span
+                    className={`shrink-0 rounded-full transition-all duration-150 ${indicator.dotClass} ${
+                      tab.isLoading
+                        ? 'h-[5px] w-[5px]'
+                        : tabMode === 'reader'
+                          ? 'h-[8px] w-[8px]'
+                          : 'h-[7px] w-[7px]'
+                    }`}
+                  />
+                )}
+              </span>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  clearHover();
+                  onSelectTab(tab.id);
+                }}
+                className="flex-1 cursor-pointer truncate whitespace-nowrap text-left focus-visible:outline-none"
+                title={tab.title}
+              >
+                {tab.title}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearHover();
+                  onCloseTab(tab.id);
+                }}
+                aria-label={isJa ? `タブを閉じる: ${tab.title}` : `Close tab ${tab.title}`}
+                className={`ml-1.5 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-md text-white/50 hover:bg-white/15 hover:text-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60 ${
+                  isActive ? 'opacity-90' : 'opacity-50 group-hover:opacity-100'
+                }`}
+              >
+                <X className="h-[10px] w-[10px]" />
+              </button>
+            </div>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={onCreateTab}
+          aria-label={isJa ? '新しいタブ' : 'New tab'}
+          title={isJa ? '新しいタブ (Ctrl+T)' : 'New tab (Ctrl+T)'}
+          className="mb-[3px] ml-0.5 flex h-[23px] w-[23px] shrink-0 cursor-pointer items-center justify-center rounded-md text-white/65 hover:bg-white/[0.12] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {hover && hoveredTab &&
+        createPortal(
+          <div
+            role="tooltip"
+            style={{ left: `${hover.left}px`, top: `${hover.top}px` }}
+            className="dropdown-panel-enter pointer-events-none fixed z-50 w-[236px] overflow-hidden rounded-xl border border-white/[0.16] bg-neutral-950/88 text-white shadow-[0_18px_48px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl backdrop-saturate-150"
+          >
+            <div className="relative h-[108px] w-full overflow-hidden border-b border-white/[0.08] bg-neutral-900/90">
+              {hoveredIsHome && activeWallpaperThumb ? (
+                <>
+                  <img
+                    src={activeWallpaperThumb}
+                    alt=""
+                    className="h-full w-full object-cover opacity-85"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-neutral-950/75 via-transparent to-black/20" />
+                  <img
+                    src="/assets/syrtis-logo.png"
+                    alt=""
+                    className="absolute bottom-2.5 left-3 h-3.5 w-auto opacity-90 drop-shadow-[0_1px_6px_rgba(0,0,0,0.75)]"
+                  />
+                </>
+              ) : hoveredMeta?.image ? (
+                <>
+                  <img
+                    src={hoveredMeta.image}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover opacity-90"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-neutral-950/80 via-transparent to-transparent" />
+                </>
+              ) : (
+                <div className="flex h-full w-full flex-col justify-between bg-gradient-to-br from-white/[0.06] via-neutral-900/80 to-neutral-950 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-white/65">
+                      <span className={`h-1.5 w-1.5 rounded-full ${hoveredIndicator.dotClass}`} />
+                      <span>{hoveredIndicator.label}</span>
+                    </span>
+                    {hoveredIsSearch ? (
+                      <Search className="h-3.5 w-3.5 text-white/45" aria-hidden="true" />
+                    ) : hoveredMode === 'reader' ? (
+                      <BookOpen className="h-3.5 w-3.5 text-white/45" aria-hidden="true" />
+                    ) : (
+                      <Globe className="h-3.5 w-3.5 text-white/45" aria-hidden="true" />
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    {hoveredMeta?.excerpt ? (
+                      <p className="line-clamp-2 text-[10.5px] leading-snug text-white/65">
+                        {hoveredMeta.excerpt}
+                      </p>
+                    ) : (
+                      <>
+                        <div className="h-2 w-4/5 rounded-full bg-white/[0.12]" />
+                        <div className="h-2 w-3/5 rounded-full bg-white/[0.07]" />
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-3 py-2.5">
+              <div className="truncate text-[12px] font-medium text-white">
+                {hoveredTab.title}
+              </div>
+              <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-white/55">
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${hoveredIndicator.dotClass}`} />
+                <span className="truncate font-mono">{hoveredHost || hoveredIndicator.label}</span>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+}

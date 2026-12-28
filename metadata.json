@@ -1,0 +1,6 @@
+{
+  "name": "HorizonSRC",
+  "description": "Horizon - SecretRoutingClient",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
