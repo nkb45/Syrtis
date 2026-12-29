@@ -333,19 +333,19 @@ export function extractYouTubeVideoId(rawInput: string | null | undefined): stri
 export function getYouTubeTabTitle(parsed: ParsedYouTubeUrl, isJa: boolean): string {
   switch (parsed.view) {
     case 'watch':
-      return parsed.videoId ? `YouTube · ${parsed.videoId}` : 'YouTube';
+      return parsed.videoId ? `SyrtisPlayer · ${parsed.videoId}` : 'SyrtisPlayer';
     case 'shorts':
-      return parsed.videoId ? `Shorts · ${parsed.videoId}` : 'YouTube Shorts';
+      return parsed.videoId ? `SyrtisPlayer Shorts · ${parsed.videoId}` : 'SyrtisPlayer Shorts';
     case 'search':
       return parsed.query
-        ? `${parsed.query} - YouTube`
+        ? `${parsed.query} - SyrtisPlayer`
         : isJa
-          ? 'YouTube 検索'
-          : 'YouTube Search';
+          ? 'SyrtisPlayer 検索'
+          : 'SyrtisPlayer Search';
     case 'music':
-      return parsed.query ? `${parsed.query} - YouTube Music` : 'YouTube Music';
+      return parsed.query ? `${parsed.query} - SyrtisPlayer Music` : 'SyrtisPlayer Music';
     case 'home':
     default:
-      return 'YouTube';
+      return 'SyrtisPlayer';
   }
 }

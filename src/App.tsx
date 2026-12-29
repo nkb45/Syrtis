@@ -1499,7 +1499,7 @@ export default function App() {
   const isHome = !activeTab.proxySrc;
   const isSearchActive = activeTab.proxySrc === 'search' || isSearchUrl(activeTab.currentUrl);
   const isYouTubeActive = activeTab.proxySrc === 'youtube' || isYouTubeUrl(activeTab.currentUrl);
-  const showWallpaper = isHome || isSearchActive;
+  const showWallpaper = isHome || isSearchActive || isYouTubeActive;
   const activeHeadlessTabEngine = headlessTabEngines[activeTab.id];
   const activeCanScreenshot = activeHeadlessTabEngine
     ? isScreenshotSupported(hStatus, activeHeadlessTabEngine)
@@ -1507,8 +1507,8 @@ export default function App() {
   const modeForcesSolidChrome =
     !isHome &&
     !isSearchActive &&
-    (isYouTubeActive ||
-      activeTab.proxyMode === 'browser_plus' ||
+    !isYouTubeActive &&
+    (activeTab.proxyMode === 'browser_plus' ||
       (activeTab.proxyMode === 'headless' && hRenderMode === 'screenshot' && activeCanScreenshot));
   const isSolidChrome = !isHome && (!translucentChrome || modeForcesSolidChrome);
   const useChromeTopInset = !isSolidChrome;
@@ -1854,7 +1854,9 @@ export default function App() {
               ? 'bg-gradient-to-r from-black/56 via-black/22 to-black/10'
               : isSearchActive
                 ? 'bg-black/32'
-                : 'bg-black/62'
+                : isYouTubeActive
+                  ? 'bg-gradient-to-b from-black/48 via-black/30 to-black/52 backdrop-blur-[2px]'
+                  : 'bg-black/62'
           }`}
         />
         {isHome && (

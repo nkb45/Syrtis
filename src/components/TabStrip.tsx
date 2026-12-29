@@ -166,10 +166,10 @@ export function TabStrip({
     : mode;
   const hoveredIndicator = hoveredIsYouTube
     ? {
-        dotClass: 'bg-[#ff0033]',
-        iconClass: 'text-[#ff335c]',
-        ringClass: 'border-t-[#ff4d6d]',
-        label: 'YouTube (Built-in)',
+        dotClass: 'bg-white/80',
+        iconClass: 'text-white/85',
+        ringClass: 'border-t-white/80',
+        label: 'SyrtisPlayer',
       }
     : getTabModeIndicator(hoveredMode, headlessRenderMode);
   const hoveredMeta = hoveredTab ? tabPreviews[hoveredTab.id] : undefined;
@@ -204,10 +204,10 @@ export function TabStrip({
           const tabMode = isSearchTab || isYouTubeTab ? mode : (tab.proxyMode ?? mode);
           const indicator = isYouTubeTab
             ? {
-                dotClass: 'bg-[#ff0033]',
-                iconClass: 'text-[#ff335c]',
-                ringClass: 'border-t-[#ff4d6d]',
-                label: 'YouTube (Built-in)',
+                dotClass: 'bg-white/80',
+                iconClass: 'text-white/85',
+                ringClass: 'border-t-white/80',
+                label: 'SyrtisPlayer',
               }
             : getTabModeIndicator(tabMode, headlessRenderMode);
           return (
@@ -335,7 +335,9 @@ export function TabStrip({
                       <span className={`h-1.5 w-1.5 rounded-full ${hoveredIndicator.dotClass}`} />
                       <span>{hoveredIndicator.label}</span>
                     </span>
-                    {hoveredIsSearch ? (
+                    {hoveredIsYouTube ? (
+                      <Play className="h-3.5 w-3.5 fill-current text-white/45" aria-hidden="true" />
+                    ) : hoveredIsSearch ? (
                       <Search className="h-3.5 w-3.5 text-white/45" aria-hidden="true" />
                     ) : (
                       <Globe className="h-3.5 w-3.5 text-white/45" aria-hidden="true" />

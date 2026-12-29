@@ -28,7 +28,6 @@ const YTDLP_MEDIA_TIMEOUT_MS = 20_000;
 const STREAM_CONNECT_TIMEOUT_MS = 12_000;
 const MAX_STREAM_REDIRECTS = 3;
 const SEARCH_CACHE_TTL_MS = 120_000;
-const HOME_CACHE_TTL_MS = 300_000;
 const VIDEO_CACHE_TTL_MS = 300_000;
 const MEDIA_CACHE_TTL_MS = 300_000;
 const CACHE_MAX_ENTRIES = 120;
@@ -115,7 +114,6 @@ interface CacheEntry<T> {
 }
 
 const searchCache = new Map<string, CacheEntry<unknown>>();
-const homeCache = new Map<string, CacheEntry<unknown>>();
 const videoCache = new Map<string, CacheEntry<YouTubeVideoDetail>>();
 const mediaCache = new Map<string, CacheEntry<ResolvedYtdlpMedia>>();
 
@@ -146,7 +144,6 @@ function setCached<T>(
 
 export function clearYouTubeCaches(): void {
   searchCache.clear();
-  homeCache.clear();
   videoCache.clear();
   mediaCache.clear();
 }
@@ -836,78 +833,6 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       searchConfigured: Boolean(appConfig.youtubeApiKey),
       ytdlpAvailable: Boolean(resolveYtdlpBinary(appConfig)),
     });
-  });
-
-  router.get('/home', requireSameOrigin, async (req, res) => {
-    const rawRegion = typeof req.query.region === 'string' ? req.query.region.trim().toUpperCase() : 'JP';
-    const region = /^[A-Z]{2}$/.test(rawRegion) ? rawRegion : 'JP';
-
-    const apiKey = appConfig.youtubeApiKey;
-    if (!apiKey) {
-      res.json({
-        ok: true,
-        configured: false,
-        region,
-        items: [],
-      });
-      return;
-    }
-
-    const cacheKey = `home:${region}`;
-    const cached = getCached(homeCache, cacheKey);
-    if (cached) {
-      res.json(cached);
-      return;
-    }
-
-    try {
-      const url = new URL('https://www.googleapis.com/youtube/v3/videos');
-      url.searchParams.set('part', 'snippet,contentDetails,statistics');
-      url.searchParams.set('chart', 'mostPopular');
-      url.searchParams.set('regionCode', region);
-      url.searchParams.set('maxResults', '16');
-      url.searchParams.set('key', apiKey);
-
-      const response = await fetcher(url.toString(), {
-        timeoutMs: API_TIMEOUT_MS,
-        maxBytes: MAX_RESPONSE_BYTES,
-        maxRedirects: 2,
-        allowedPorts: appConfig.allowedPorts,
-        headers: { Accept: 'application/json' },
-      });
-
-      if (response.statusCode !== 200) {
-        logger.warn('youtube.home_failed', { statusCode: response.statusCode });
-        res.status(502).json({
-          ok: false,
-          configured: true,
-          region,
-          items: [],
-          error: 'Unable to load popular videos from YouTube Data API.',
-        });
-        return;
-      }
-
-      const data = JSON.parse(response.body.toString('utf8')) as {
-        items?: Array<Record<string, unknown>>;
-      };
-      const items = (Array.isArray(data.items) ? data.items : [])
-        .map(sanitizeDataApiVideoItem)
-        .filter((v): v is YouTubeVideoSummary => v !== null);
-
-      const payload = { ok: true, configured: true, region, items };
-      setCached(homeCache, cacheKey, payload, HOME_CACHE_TTL_MS);
-      res.json(payload);
-    } catch {
-      logger.warn('youtube.home_exception', { region });
-      res.status(502).json({
-        ok: false,
-        configured: true,
-        region,
-        items: [],
-        error: 'Unable to reach YouTube Data API.',
-      });
-    }
   });
 
   router.get('/search', requireSameOrigin, async (req, res) => {

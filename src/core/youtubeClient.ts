@@ -30,14 +30,6 @@ export interface YouTubeSearchResponse {
   error?: string;
 }
 
-export interface YouTubeHomeResponse {
-  ok: boolean;
-  configured: boolean;
-  region: string;
-  items: YouTubeVideoSummary[];
-  error?: string;
-}
-
 export interface YouTubeVideoResponse {
   ok: boolean;
   video?: YouTubeVideoDetail;
@@ -140,38 +132,6 @@ export async function fetchYouTubeStatus(
     return data?.ok ? data : null;
   } catch {
     return null;
-  }
-}
-
-export async function fetchYouTubeHome(
-  region: string = 'JP',
-  signal?: AbortSignal
-): Promise<YouTubeHomeResponse> {
-  try {
-    const params = new URLSearchParams({ region });
-    const res = await fetch(`/api/youtube/home?${params.toString()}`, {
-      method: 'GET',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: { Accept: 'application/json' },
-      signal,
-    });
-    const data = (await res.json().catch(() => null)) as YouTubeHomeResponse | null;
-    if (!data) {
-      return { ok: false, configured: false, region, items: [], error: 'Invalid server response.' };
-    }
-    return data;
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw err;
-    }
-    return {
-      ok: false,
-      configured: false,
-      region,
-      items: [],
-      error: err instanceof Error ? err.message : 'Failed to load YouTube feed.',
-    };
   }
 }
 

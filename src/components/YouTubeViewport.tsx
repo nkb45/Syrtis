@@ -21,7 +21,6 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { HistoryItem } from '../core/types';
 import { useUiLang } from '../core/uiLang';
 import {
-  fetchYouTubeHome,
   fetchYouTubeMedia,
   fetchYouTubeSearch,
   fetchYouTubeStatus,
@@ -352,7 +351,7 @@ function OfficialYouTubePlayer({
   return (
     <div
       ref={wrapperRef}
-      className={`flex flex-col overflow-hidden rounded-xl border border-white/10 bg-black ${
+      className={`flex flex-col overflow-hidden rounded-2xl border border-white/[0.16] bg-black/50 shadow-[0_18px_52px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.10)] backdrop-blur-xl ${
         isShort ? 'mx-auto w-full max-w-[380px]' : 'w-full'
       }`}
     >
@@ -368,7 +367,7 @@ function OfficialYouTubePlayer({
         <div ref={hostRef} className="h-full w-full" />
 
         {embedError && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-neutral-950/95 p-6 text-center">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-neutral-950/90 p-6 text-center backdrop-blur-md">
             <img
               src={buildYouTubeThumbnailUrl(videoId)}
               alt=""
@@ -382,7 +381,7 @@ function OfficialYouTubePlayer({
               href={watchExternalUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#ff0033] px-4 py-2 text-xs font-medium text-white hover:bg-[#e6002e]"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-4 py-2 text-xs font-medium text-neutral-950 hover:bg-white"
             >
               <span>{isJa ? 'YouTube で開く' : 'Watch on YouTube'}</span>
               <ExternalLink className="h-3.5 w-3.5" />
@@ -391,7 +390,7 @@ function OfficialYouTubePlayer({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#141414] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.12] bg-black/45 px-3 py-2 backdrop-blur-xl">
         <div className="flex items-center gap-1.5">
           {onBack && (
             <button
@@ -408,7 +407,7 @@ function OfficialYouTubePlayer({
             onClick={handleTogglePlay}
             disabled={!playerReady || Boolean(embedError)}
             aria-label={isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#ff0033] px-3 text-xs font-medium text-white hover:bg-[#e6002e] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/90 px-3 text-xs font-medium text-neutral-950 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45"
           >
             {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
             <span>{isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}</span>
@@ -742,7 +741,7 @@ function YtDlpVideoPlayer({
               className="h-28 w-auto rounded-lg object-cover opacity-40"
             />
             <div className="flex items-center gap-2 text-xs text-white/80">
-              <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#ff0033]" />
+              <RefreshCw className="h-3.5 w-3.5 animate-spin text-white/85" />
               <span>
                 {isJa ? 'yt-dlp でストリームを準備中...' : 'Resolving stream via yt-dlp...'}
               </span>
@@ -770,9 +769,9 @@ function YtDlpVideoPlayer({
               <button
                 type="button"
                 onClick={onFallbackToOfficial}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-[#ff0033] px-4 text-xs font-medium text-white hover:bg-[#e6002e]"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white/90 px-4 text-xs font-medium text-neutral-950 hover:bg-white"
               >
-                <Play className="h-3 w-3 fill-white" />
+                <Play className="h-3 w-3 fill-current" />
                 <span>{isJa ? '公式プレーヤーで再生' : 'Play in official player'}</span>
               </button>
               <button
@@ -802,7 +801,7 @@ function YtDlpVideoPlayer({
             value={Math.min(currentTime, duration)}
             onChange={(e) => handleSeek(Number(e.target.value))}
             aria-label={isJa ? 'シーク' : 'Seek'}
-            className="h-1.5 flex-1 cursor-pointer accent-[#ff0033]"
+            className="h-1.5 flex-1 cursor-pointer accent-white"
           />
           <span className="w-10 shrink-0 font-mono text-[10.5px] text-white/65">
             {formatDuration(duration) || '0:00'}
@@ -810,7 +809,7 @@ function YtDlpVideoPlayer({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#141414] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.12] bg-black/45 px-3 py-2 backdrop-blur-xl">
         <div className="flex items-center gap-1.5">
           {onBack && (
             <button
@@ -827,7 +826,7 @@ function YtDlpVideoPlayer({
             onClick={handleTogglePlay}
             disabled={!streamUrl || Boolean(errorMessage)}
             aria-label={isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#ff0033] px-3 text-xs font-medium text-white hover:bg-[#e6002e] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/90 px-3 text-xs font-medium text-neutral-950 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45"
           >
             {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
             <span>{isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}</span>
@@ -849,7 +848,7 @@ function YtDlpVideoPlayer({
               value={selectedQuality}
               onChange={(e) => handleQualityChange(e.target.value as YouTubeStreamQuality)}
               aria-label={isJa ? '画質' : 'Quality'}
-              className="h-8 cursor-pointer rounded-lg border border-white/10 bg-[#222222] px-2 text-xs text-white focus:border-[#ff0033] focus:outline-none"
+              className="h-8 cursor-pointer rounded-lg border border-white/10 bg-[#222222] px-2 text-xs text-white focus:border-white/45 focus:outline-none"
             >
               {qualities.map((q) => (
                 <option key={q.quality} value={q.quality}>
@@ -934,7 +933,7 @@ function YouTubePlayerPanel({
         <div
           role="tablist"
           aria-label={isJa ? '再生方式' : 'Playback engine'}
-          className="inline-flex items-center rounded-lg border border-white/10 bg-[#181818] p-0.5"
+          className="inline-flex items-center rounded-xl border border-white/[0.14] bg-black/35 p-0.5 backdrop-blur-xl"
         >
           <button
             type="button"
@@ -943,7 +942,7 @@ function YouTubePlayerPanel({
             onClick={() => onEngineChange('ytdlp')}
             className={`cursor-pointer rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
               engine === 'ytdlp'
-                ? 'bg-[#ff0033] text-white'
+                ? 'bg-white/20 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
                 : 'text-white/65 hover:text-white'
             }`}
           >
@@ -956,7 +955,7 @@ function YouTubePlayerPanel({
             onClick={() => onEngineChange('iframe')}
             className={`cursor-pointer rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
               engine === 'iframe'
-                ? 'bg-[#ff0033] text-white'
+                ? 'bg-white/20 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
                 : 'text-white/65 hover:text-white'
             }`}
           >
@@ -990,14 +989,8 @@ function YouTubePlayerPanel({
   );
 }
 
-const CATEGORY_CHIPS = [
-  { ja: '音楽', en: 'Music', q: 'music' },
-  { ja: 'ゲーム', en: 'Gaming', q: 'gaming' },
-  { ja: 'テクノロジー', en: 'Tech', q: 'technology' },
-  { ja: 'ニュース', en: 'News', q: 'news' },
-  { ja: 'ライブ', en: 'Live', q: 'live stream' },
-  { ja: 'プログラミング', en: 'Coding', q: 'programming' },
-];
+const GLASS_CARD =
+  'border border-white/[0.14] bg-black/32 backdrop-blur-xl backdrop-saturate-150 shadow-[0_12px_36px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.10)]';
 
 export function YouTubeViewport({
   parsed,
@@ -1018,11 +1011,6 @@ export function YouTubeViewport({
   const [directInput, setDirectInput] = useState('');
   const [directError, setDirectError] = useState<string | null>(null);
   const [showUrlBar, setShowUrlBar] = useState(false);
-
-  const [homeVideos, setHomeVideos] = useState<YouTubeVideoSummary[]>([]);
-  const [homeConfigured, setHomeConfigured] = useState<boolean | null>(null);
-  const [homeLoading, setHomeLoading] = useState(false);
-  const [homeError, setHomeError] = useState<string | null>(null);
 
   const [searchItems, setSearchItems] = useState<YouTubeVideoSummary[]>([]);
   const [searchConfigured, setSearchConfigured] = useState<boolean | null>(null);
@@ -1108,7 +1096,7 @@ export function YouTubeViewport({
       seen.add(p.videoId);
       const cleanTitle =
         item.title && !item.title.startsWith('http')
-          ? item.title.replace(/^(YouTube|Shorts)\s*·\s*/i, '')
+          ? item.title.replace(/^(SyrtisPlayer(\s+Shorts|\s+Music)?|YouTube|Shorts)\s*·\s*/i, '')
           : p.videoId;
       out.push({
         videoId: p.videoId,
@@ -1121,36 +1109,29 @@ export function YouTubeViewport({
     return out;
   }, [libraryHistory]);
 
-  // Load Home feed (popular videos when YOUTUBE_API_KEY is configured)
   useEffect(() => {
     if (parsed.view !== 'home') return;
-    const controller = new AbortController();
-    let cancelled = false;
-    setHomeLoading(true);
-    setHomeError(null);
-    onLoadingChangeRef.current?.(true);
+    onLoadingChangeRef.current?.(false);
+    onTitleUpdateRef.current?.('SyrtisPlayer');
+  }, [parsed.view, reloadKey]);
 
-    fetchYouTubeHome(isJa ? 'JP' : 'US', controller.signal)
-      .then((res) => {
-        if (cancelled) return;
-        setHomeConfigured(res.configured);
-        setHomeVideos(res.items || []);
-        setHomeError(res.ok ? null : res.error || null);
-        setHomeLoading(false);
-        onLoadingChangeRef.current?.(false);
-        onTitleUpdateRef.current?.('YouTube');
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setHomeLoading(false);
-        onLoadingChangeRef.current?.(false);
-      });
+  useEffect(() => {
+    if (parsed.view !== 'music' || parsed.query || parsed.videoId) return;
+    onLoadingChangeRef.current?.(false);
+    onTitleUpdateRef.current?.('SyrtisPlayer Music');
+  }, [parsed.query, parsed.videoId, parsed.view, reloadKey]);
 
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [isJa, parsed.view, reloadKey]);
+  useEffect(() => {
+    if (parsed.view !== 'shorts' || parsed.videoId) return;
+    onLoadingChangeRef.current?.(false);
+    onTitleUpdateRef.current?.('SyrtisPlayer Shorts');
+  }, [parsed.videoId, parsed.view, reloadKey]);
+
+  useEffect(() => {
+    if (parsed.view !== 'search' || parsed.query) return;
+    onLoadingChangeRef.current?.(false);
+    onTitleUpdateRef.current?.(isJa ? 'SyrtisPlayer 検索' : 'SyrtisPlayer Search');
+  }, [isJa, parsed.query, parsed.view, reloadKey]);
 
   // Load Search results via server-side YouTube Data API v3
   useEffect(() => {
@@ -1179,8 +1160,8 @@ export function YouTubeViewport({
         onLoadingChangeRef.current?.(false);
         onTitleUpdateRef.current?.(
           parsed.view === 'music'
-            ? `${parsed.query} - YouTube Music`
-            : `${parsed.query} - YouTube`
+            ? `${parsed.query} - SyrtisPlayer Music`
+            : `${parsed.query} - SyrtisPlayer`
         );
       })
       .catch(() => {
@@ -1232,6 +1213,29 @@ export function YouTubeViewport({
     e.preventDefault();
     const q = searchDraft.trim();
     if (!q) return;
+
+    const parsedDirect = parseYouTubeUrl(q);
+    if (parsedDirect) {
+      setSearchDraft('');
+      setDirectError(null);
+      onNavigate(parsedDirect.canonicalUrl);
+      return;
+    }
+
+    const directId = extractYouTubeVideoId(q);
+    if (directId) {
+      setSearchDraft('');
+      setDirectError(null);
+      onNavigate(
+        parsed.view === 'shorts'
+          ? buildYouTubeShortsUrl(directId)
+          : parsed.view === 'music'
+            ? buildYouTubeMusicUrl({ videoId: directId })
+            : buildYouTubeWatchUrl(directId)
+      );
+      return;
+    }
+
     if (parsed.view === 'music') {
       onNavigate(buildYouTubeMusicUrl({ query: q }));
     } else {
@@ -1300,34 +1304,34 @@ export function YouTubeViewport({
         key={video.videoId}
         type="button"
         onClick={() => onNavigate(targetUrl)}
-        className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-transparent bg-[#181818] text-left transition-colors hover:border-white/15 hover:bg-[#222222] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff0033]"
+        className={`group flex cursor-pointer flex-col overflow-hidden rounded-2xl text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-white/25 hover:bg-black/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${GLASS_CARD}`}
       >
-        <div className="relative aspect-video w-full overflow-hidden bg-black">
+        <div className="relative aspect-video w-full overflow-hidden bg-black/60">
           <img
             src={video.thumbnailUrl || buildYouTubeThumbnailUrl(video.videoId)}
             alt={video.title}
             loading="lazy"
             referrerPolicy="no-referrer"
-            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
           {duration && (
-            <span className="absolute right-2 bottom-2 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-white">
+            <span className="absolute right-2 bottom-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-white backdrop-blur-sm">
               {duration}
             </span>
           )}
           {video.isShort && (
-            <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded bg-[#ff0033] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+            <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md border border-white/20 bg-black/65 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
               <Film className="h-2.5 w-2.5" />
               Shorts
             </span>
           )}
         </div>
         <div className="flex flex-1 flex-col gap-1 p-3">
-          <h3 className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-white group-hover:text-red-100">
+          <h3 className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.65)] group-hover:text-white">
             {video.title}
           </h3>
-          <p className="truncate text-[12px] text-white/60">{video.channelTitle}</p>
-          {views && <p className="text-[11px] text-white/45">{views}</p>}
+          <p className="truncate text-[12px] text-white/65">{video.channelTitle}</p>
+          {views && <p className="text-[11px] text-white/50">{views}</p>}
         </div>
       </button>
     );
@@ -1339,19 +1343,19 @@ export function YouTubeViewport({
 
   return (
     <div
-      className={`h-full w-full flex-1 flex-col overflow-hidden bg-[#0f0f0f] text-white ${
+      className={`h-full w-full flex-1 flex-col overflow-hidden bg-transparent text-white ${
         isActive ? 'flex' : 'hidden'
       } ${useChromeTopInset ? 'pt-[72px]' : ''}`}
     >
-      {/* Inner YouTube Header */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/10 bg-[#141414] px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-5">
+      {/* Frosted SyrtisPlayer Header */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/[0.12] bg-black/28 px-3 py-2 shadow-[0_6px_28px_rgba(0,0,0,0.22)] backdrop-blur-xl backdrop-saturate-150 sm:flex-nowrap sm:gap-3 sm:px-5">
         <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={handleBackAction}
             aria-label={isJa ? '戻る' : 'Back'}
             title={isJa ? '戻る' : 'Back'}
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white/80 hover:bg-white/10 hover:text-white"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white/85 hover:bg-white/15 hover:text-white"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
@@ -1359,28 +1363,23 @@ export function YouTubeViewport({
           <button
             type="button"
             onClick={() => onNavigate(buildYouTubeHomeUrl())}
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-1 py-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
+            className="flex cursor-pointer items-center gap-2 rounded-lg px-1 py-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
           >
-            <span className="flex h-6 w-8 items-center justify-center rounded-md bg-[#ff0033]">
-              {parsed.view === 'music' ? (
-                <Music className="h-3.5 w-3.5 text-white" />
-              ) : (
-                <Play className="h-3.5 w-3.5 fill-white text-white" />
+            <span className="flex items-baseline gap-1.5 text-[15px] font-semibold tracking-tight text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.65)]">
+              <span>SyrtisPlayer</span>
+              {parsed.view === 'shorts' && (
+                <span className="text-[11px] font-medium text-white/60">Shorts</span>
               )}
-            </span>
-            <span className="text-[15px] font-semibold tracking-tight text-white">
-              {parsed.view === 'shorts'
-                ? 'Shorts'
-                : parsed.view === 'music'
-                  ? 'Music'
-                  : 'YouTube'}
+              {parsed.view === 'music' && (
+                <span className="text-[11px] font-medium text-white/60">Music</span>
+              )}
             </span>
           </button>
         </div>
 
         <form
           onSubmit={handleSearchSubmit}
-          className="order-3 flex h-9 w-full min-w-0 items-center overflow-hidden rounded-full border border-white/15 bg-[#0f0f0f] focus-within:border-[#ff0033] sm:order-2 sm:mx-auto sm:max-w-xl sm:flex-1"
+          className="order-3 flex h-9 w-full min-w-0 items-center overflow-hidden rounded-full border border-white/[0.16] bg-white/[0.06] backdrop-blur-md transition-colors focus-within:border-white/40 focus-within:bg-black/42 sm:order-2 sm:mx-auto sm:max-w-xl sm:flex-1"
         >
           <input
             type="text"
@@ -1389,18 +1388,22 @@ export function YouTubeViewport({
             placeholder={
               parsed.view === 'music'
                 ? isJa
-                  ? 'YouTube Music を検索'
-                  : 'Search YouTube Music'
-                : isJa
-                  ? 'YouTube を検索'
-                  : 'Search YouTube'
+                  ? '音楽を検索、または URL・動画ID を入力'
+                  : 'Search music or paste URL / video ID'
+                : parsed.view === 'shorts'
+                  ? isJa
+                    ? '検索、または Shorts URL・動画ID を入力'
+                    : 'Search or paste Shorts URL / video ID'
+                  : isJa
+                    ? '動画を検索、または URL・動画ID を入力'
+                    : 'Search videos or paste URL / video ID'
             }
-            className="h-full min-w-0 flex-1 bg-transparent px-4 text-[13px] text-white placeholder:text-white/45 focus:outline-none"
+            className="h-full min-w-0 flex-1 bg-transparent px-4 text-[13px] text-white placeholder:text-white/50 focus:outline-none"
           />
           <button
             type="submit"
             aria-label={isJa ? '検索' : 'Search'}
-            className="flex h-full w-12 shrink-0 cursor-pointer items-center justify-center border-l border-white/10 bg-white/5 text-white/80 hover:bg-white/15 hover:text-white"
+            className="flex h-full w-12 shrink-0 cursor-pointer items-center justify-center border-l border-white/[0.12] bg-white/[0.05] text-white/85 hover:bg-white/[0.16] hover:text-white"
           >
             <Search className="h-4 w-4" />
           </button>
@@ -1411,11 +1414,11 @@ export function YouTubeViewport({
             type="button"
             onClick={() => onNavigate(buildYouTubeHomeUrl())}
             aria-label={isJa ? 'ホーム' : 'Home'}
-            title={isJa ? 'YouTube ホーム' : 'YouTube Home'}
+            title={isJa ? 'SyrtisPlayer ホーム' : 'SyrtisPlayer Home'}
             className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full ${
               parsed.view === 'home'
-                ? 'bg-[#ff0033]/20 text-[#ff4d6d]'
-                : 'text-white/75 hover:bg-white/10 hover:text-white'
+                ? 'bg-white/20 text-white'
+                : 'text-white/80 hover:bg-white/15 hover:text-white'
             }`}
           >
             <Home className="h-4 w-4" />
@@ -1427,8 +1430,8 @@ export function YouTubeViewport({
             title="Shorts"
             className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full ${
               parsed.view === 'shorts'
-                ? 'bg-[#ff0033]/20 text-[#ff4d6d]'
-                : 'text-white/75 hover:bg-white/10 hover:text-white'
+                ? 'bg-white/20 text-white'
+                : 'text-white/80 hover:bg-white/15 hover:text-white'
             }`}
           >
             <Film className="h-4 w-4" />
@@ -1438,10 +1441,10 @@ export function YouTubeViewport({
             onClick={() => setShowUrlBar((prev) => !prev)}
             aria-expanded={showUrlBar}
             title={isJa ? 'URL / 動画ID から開く' : 'Open by URL or video ID'}
-            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ${
+            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium backdrop-blur-md ${
               showUrlBar
-                ? 'bg-[#ff0033] text-white'
-                : 'bg-white/10 text-white/85 hover:bg-white/20 hover:text-white'
+                ? 'border border-white/25 bg-white/20 text-white'
+                : 'border border-white/[0.12] bg-white/[0.08] text-white/90 hover:bg-white/[0.18] hover:text-white'
             }`}
           >
             <Link2 className="h-3.5 w-3.5" />
@@ -1454,7 +1457,7 @@ export function YouTubeViewport({
       {showUrlBar && (
         <form
           onSubmit={handleDirectOpenSubmit}
-          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/10 bg-[#1a1a1a] px-4 py-2.5 sm:px-6"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/[0.12] bg-black/38 px-4 py-2.5 backdrop-blur-xl sm:px-6"
         >
           <input
             type="text"
@@ -1468,11 +1471,11 @@ export function YouTubeViewport({
                 ? 'YouTube URL（watch / youtu.be / shorts）または 11文字の動画ID を貼り付け'
                 : 'Paste a YouTube URL (watch / youtu.be / shorts) or 11-char video ID'
             }
-            className="h-9 min-w-[200px] flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-3 font-mono text-xs text-white placeholder:font-sans placeholder:text-white/45 focus:border-[#ff0033] focus:outline-none"
+            className="h-9 min-w-[200px] flex-1 rounded-lg border border-white/[0.16] bg-black/35 px-3 font-mono text-xs text-white placeholder:font-sans placeholder:text-white/50 focus:border-white/45 focus:outline-none"
           />
           <button
             type="submit"
-            className="h-9 shrink-0 cursor-pointer rounded-lg bg-[#ff0033] px-4 text-xs font-medium text-white hover:bg-[#e6002e]"
+            className="h-9 shrink-0 cursor-pointer rounded-lg bg-white/90 px-4 text-xs font-medium text-neutral-950 hover:bg-white"
           >
             {isJa ? '再生' : 'Open'}
           </button>
@@ -1485,138 +1488,54 @@ export function YouTubeViewport({
         <div className="mx-auto w-full max-w-[1320px]">
           {/* HOME VIEW */}
           {parsed.view === 'home' && (
-            <div className="space-y-6">
-              {/* Quick Category Chips */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                {CATEGORY_CHIPS.map((chip) => (
-                  <button
-                    key={chip.q}
-                    type="button"
-                    onClick={() => onNavigate(buildYouTubeSearchUrl(chip.q))}
-                    className="shrink-0 cursor-pointer rounded-lg bg-[#222222] px-3.5 py-1.5 text-xs font-medium text-white/85 hover:bg-white/20 hover:text-white"
-                  >
-                    {isJa ? chip.ja : chip.en}
-                  </button>
-                ))}
+            <div className="space-y-4">
+              <div className="flex items-baseline justify-between gap-3">
+                <h1 className="text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                  {isJa ? '最近視聴した動画' : 'Recently Watched'}
+                </h1>
+                {recentYouTubeVideos.length > 0 && (
+                  <span className="text-xs text-white/55 [text-shadow:0_1px_6px_rgba(0,0,0,0.75)]">
+                    {isJa
+                      ? `${recentYouTubeVideos.length} 件`
+                      : `${recentYouTubeVideos.length} items`}
+                  </span>
+                )}
               </div>
 
-              {/* Direct URL / Video ID launcher */}
-              <section className="rounded-2xl border border-white/10 bg-[#181818] p-4 sm:p-5">
-                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                  <div>
-                    <h2 className="text-sm font-semibold text-white">
-                      {isJa
-                        ? 'URL・動画ID から直接再生'
-                        : 'Play directly from URL or Video ID'}
-                    </h2>
-                    <p className="mt-0.5 text-xs text-white/55">
-                      {ytdlpAvailable
-                        ? isJa
-                          ? 'yt-dlp 再生に対応しています（必要に応じて公式プレーヤーにも切り替え可能）。'
-                          : 'yt-dlp playback is available on the server (with official player fallback).'
-                        : isJa
-                          ? 'yt-dlp 再生と公式 IFrame Player API の切り替えに対応（現在 yt-dlp 未導入のため公式プレーヤーを使用）。'
-                          : 'Supports yt-dlp playback and official IFrame Player API (install yt-dlp on server to enable direct streaming).'}
-                    </p>
-                  </div>
-                  <form
-                    onSubmit={handleDirectOpenSubmit}
-                    className="flex w-full gap-2 md:max-w-md"
-                  >
-                    <input
-                      type="text"
-                      value={directInput}
-                      onChange={(e) => {
-                        setDirectInput(e.target.value);
-                        if (directError) setDirectError(null);
-                      }}
-                      placeholder="https://youtu.be/... or dQw4w9WgXcQ"
-                      className="h-9 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-3 font-mono text-xs text-white placeholder:text-white/40 focus:border-[#ff0033] focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      className="h-9 shrink-0 cursor-pointer rounded-lg bg-[#ff0033] px-4 text-xs font-semibold text-white hover:bg-[#e6002e]"
-                    >
-                      {isJa ? '開く' : 'Play'}
-                    </button>
-                  </form>
-                </div>
-                {directError && <p className="mt-2 text-xs text-red-400">{directError}</p>}
-              </section>
-
-              {/* Popular videos feed (when API key configured) */}
-              {homeLoading && (
+              {recentYouTubeVideos.length > 0 ? (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {Array.from({ length: 8 }).map((_, i) => (
-                    <div
-                      key={i}
-                      className="overflow-hidden rounded-xl bg-[#181818] animate-pulse"
-                    >
-                      <div className="aspect-video w-full bg-white/10" />
-                      <div className="space-y-2 p-3">
-                        <div className="h-3.5 w-4/5 rounded bg-white/10" />
-                        <div className="h-3 w-1/2 rounded bg-white/10" />
-                      </div>
-                    </div>
-                  ))}
+                  {recentYouTubeVideos.map((item) =>
+                    renderVideoCard({
+                      videoId: item.videoId,
+                      title: item.title,
+                      channelTitle: item.isShort ? 'SyrtisPlayer Shorts' : 'SyrtisPlayer',
+                      thumbnailUrl: buildYouTubeThumbnailUrl(item.videoId),
+                      publishedAt: null,
+                      durationSeconds: null,
+                      viewCount: null,
+                      description: '',
+                      isShort: item.isShort,
+                    })
+                  )}
                 </div>
-              )}
-
-              {!homeLoading && homeError && (
-                <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-950/30 px-4 py-3 text-xs text-red-200">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{homeError}</span>
+              ) : (
+                <div className={`rounded-2xl px-5 py-10 text-center ${GLASS_CARD}`}>
+                  <p className="text-sm font-medium text-white/85">
+                    {isJa ? 'まだ視聴履歴がありません' : 'No watch history yet'}
+                  </p>
+                  <p className="mt-1.5 text-xs text-white/60">
+                    {isJa
+                      ? '上のバーから動画の検索、または YouTube URL・動画ID の入力で再生できます。'
+                      : 'Search or paste a YouTube URL / video ID in the bar above to start watching.'}
+                  </p>
                 </div>
-              )}
-
-              {!homeLoading && homeVideos.length > 0 && (
-                <section className="space-y-3">
-                  <h2 className="text-base font-semibold text-white">
-                    {isJa ? '人気の動画' : 'Popular Videos'}
-                  </h2>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                    {homeVideos.map(renderVideoCard)}
-                  </div>
-                </section>
-              )}
-
-              {!homeLoading && homeConfigured === false && (
-                <div className="rounded-xl border border-white/10 bg-[#161616] px-4 py-3.5 text-xs leading-relaxed text-white/70">
-                  {isJa
-                    ? 'ホーム一覧とキーワード検索を有効にするには、サーバー環境変数 YOUTUBE_API_KEY（YouTube Data API v3）を設定してください。動画URLや動画IDからの再生はキー不要でそのまま利用できます。'
-                    : 'Set the server-side YOUTUBE_API_KEY environment variable (YouTube Data API v3) to enable the home feed and keyword search. Direct playback by URL or video ID works immediately without an API key.'}
-                </div>
-              )}
-
-              {/* Recently watched */}
-              {recentYouTubeVideos.length > 0 && (
-                <section className="space-y-3">
-                  <h2 className="text-base font-semibold text-white">
-                    {isJa ? '最近視聴した動画' : 'Recently Watched'}
-                  </h2>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                    {recentYouTubeVideos.map((item) =>
-                      renderVideoCard({
-                        videoId: item.videoId,
-                        title: item.title,
-                        channelTitle: item.isShort ? 'YouTube Shorts' : 'YouTube',
-                        thumbnailUrl: buildYouTubeThumbnailUrl(item.videoId),
-                        publishedAt: null,
-                        durationSeconds: null,
-                        viewCount: null,
-                        description: '',
-                        isShort: item.isShort,
-                      })
-                    )}
-                  </div>
-                </section>
               )}
             </div>
           )}
 
           {/* WATCH VIEW */}
           {parsed.view === 'watch' && parsed.videoId && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
               <div className="min-w-0 space-y-4">
                 <YouTubePlayerPanel
                   videoId={parsed.videoId}
@@ -1632,26 +1551,26 @@ export function YouTubeViewport({
                   switchModeLabel="Shorts"
                 />
 
-                <div className="rounded-xl border border-white/10 bg-[#181818] p-4 sm:p-5">
+                <div className={`rounded-2xl p-4 sm:p-5 ${GLASS_CARD}`}>
                   <h1 className="text-lg font-semibold leading-snug text-white sm:text-xl">
                     {videoDetail?.title ||
                       (videoLoading
                         ? isJa
                           ? '動画情報を読み込み中...'
                           : 'Loading video info...'
-                        : `YouTube Video (${parsed.videoId})`)}
+                        : `SyrtisPlayer (${parsed.videoId})`)}
                   </h1>
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.12] pb-3">
                     <div className="flex items-center gap-2.5">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#ff0033]/20 text-sm font-semibold text-[#ff4d6d]">
-                        {(videoDetail?.channelTitle || 'Y')[0].toUpperCase()}
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/15 text-sm font-semibold text-white/90">
+                        {(videoDetail?.channelTitle || 'S')[0].toUpperCase()}
                       </span>
                       <div>
                         <p className="text-sm font-medium text-white">
                           {videoDetail?.channelTitle || 'YouTube'}
                         </p>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-white/50">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-white/60">
                           {videoDetail?.viewCount !== null &&
                             videoDetail?.viewCount !== undefined && (
                               <span>{formatViewCount(videoDetail.viewCount, isJa)}</span>
@@ -1672,7 +1591,7 @@ export function YouTubeViewport({
                   {videoDetail?.description && (
                     <div className="mt-3">
                       <p
-                        className={`whitespace-pre-wrap text-xs leading-relaxed text-white/75 ${
+                        className={`whitespace-pre-wrap text-xs leading-relaxed text-white/80 ${
                           descExpanded ? '' : 'line-clamp-3'
                         }`}
                       >
@@ -1682,7 +1601,7 @@ export function YouTubeViewport({
                         <button
                           type="button"
                           onClick={() => setDescExpanded((prev) => !prev)}
-                          className="mt-2 cursor-pointer text-xs font-medium text-[#ff4d6d] hover:underline"
+                          className="mt-2 cursor-pointer text-xs font-medium text-white/80 hover:text-white hover:underline"
                         >
                           {descExpanded
                             ? isJa
@@ -1698,13 +1617,14 @@ export function YouTubeViewport({
                 </div>
               </div>
 
-              {/* Sidebar: Recent videos */}
+              {/* Sidebar: Recently Watched */}
               <aside className="space-y-3">
-                <h2 className="text-sm font-semibold text-white">
-                  {isJa ? '最近視聴した動画' : 'Recent Videos'}
+                <h2 className="text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                  {isJa ? '最近視聴した動画' : 'Recently Watched'}
                 </h2>
+
                 {recentYouTubeVideos.filter((v) => v.videoId !== parsed.videoId).length === 0 ? (
-                  <p className="rounded-xl border border-white/10 bg-[#181818] p-4 text-xs text-white/55">
+                  <p className={`rounded-xl p-4 text-xs text-white/65 ${GLASS_CARD}`}>
                     {isJa
                       ? '視聴した動画がここに表示されます。'
                       : 'Videos you watch will appear here.'}
@@ -1719,21 +1639,21 @@ export function YouTubeViewport({
                           key={item.videoId}
                           type="button"
                           onClick={() => onNavigate(item.url)}
-                          className="flex w-full cursor-pointer gap-2.5 rounded-lg bg-[#181818] p-2 text-left transition-colors hover:bg-[#242424]"
+                          className={`flex w-full cursor-pointer gap-2.5 rounded-xl p-2 text-left transition-colors hover:border-white/25 hover:bg-black/45 ${GLASS_CARD}`}
                         >
                           <img
                             src={buildYouTubeThumbnailUrl(item.videoId)}
                             alt={item.title}
                             loading="lazy"
                             referrerPolicy="no-referrer"
-                            className="h-16 w-28 shrink-0 rounded object-cover"
+                            className="h-16 w-28 shrink-0 rounded-lg object-cover"
                           />
                           <div className="min-w-0 flex-1">
                             <p className="line-clamp-2 text-xs font-medium text-white">
                               {item.title}
                             </p>
-                            <p className="mt-1 text-[11px] text-white/50">
-                              {item.isShort ? 'Shorts' : 'YouTube'}
+                            <p className="mt-1 text-[11px] text-white/55">
+                              {item.isShort ? 'Shorts' : 'SyrtisPlayer'}
                             </p>
                           </div>
                         </button>
@@ -1762,11 +1682,11 @@ export function YouTubeViewport({
                     onSwitchMode={() => onNavigate(buildYouTubeWatchUrl(parsed.videoId!))}
                     switchModeLabel={isJa ? '通常再生' : 'Watch'}
                   />
-                  <div className="w-full max-w-[380px] rounded-xl border border-white/10 bg-[#181818] p-3.5 text-center">
+                  <div className={`w-full max-w-[380px] rounded-2xl p-3.5 text-center ${GLASS_CARD}`}>
                     <h1 className="text-sm font-semibold text-white">
-                      {videoDetail?.title || `YouTube Shorts (${parsed.videoId})`}
+                      {videoDetail?.title || `SyrtisPlayer Shorts (${parsed.videoId})`}
                     </h1>
-                    <p className="mt-1 text-xs text-white/55">
+                    <p className="mt-1 text-xs text-white/60">
                       {videoDetail?.channelTitle || 'YouTube'}
                     </p>
                     {recentYouTubeVideos.length > 1 && shortsIndex !== -1 && (
@@ -1800,31 +1720,49 @@ export function YouTubeViewport({
                   </div>
                 </>
               ) : (
-                <div className="w-full max-w-md space-y-4 rounded-2xl border border-white/10 bg-[#181818] p-6 text-center">
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#ff0033]">
-                    <Film className="h-6 w-6 text-white" />
+                <div className="w-full space-y-4">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h1 className="text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                      {isJa ? '最近視聴した動画' : 'Recently Watched'}
+                    </h1>
+                    <span className="text-xs text-white/55 [text-shadow:0_1px_6px_rgba(0,0,0,0.75)]">
+                      {isJa
+                        ? '上のバーから Shorts URL・動画ID を入力'
+                        : 'Paste a Shorts URL or video ID above'}
+                    </span>
                   </div>
-                  <h1 className="text-base font-semibold text-white">YouTube Shorts</h1>
-                  <p className="text-xs text-white/60">
-                    {isJa
-                      ? 'Shorts の URL または 動画ID を入力して再生してください。'
-                      : 'Enter a Shorts URL or video ID to watch in vertical format.'}
-                  </p>
-                  <form onSubmit={handleDirectOpenSubmit} className="flex gap-2">
-                    <input
-                      type="text"
-                      value={directInput}
-                      onChange={(e) => setDirectInput(e.target.value)}
-                      placeholder="https://www.youtube.com/shorts/..."
-                      className="h-9 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-3 font-mono text-xs text-white focus:border-[#ff0033] focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      className="h-9 shrink-0 cursor-pointer rounded-lg bg-[#ff0033] px-4 text-xs font-semibold text-white hover:bg-[#e6002e]"
-                    >
-                      {isJa ? '再生' : 'Play'}
-                    </button>
-                  </form>
+                  {recentYouTubeVideos.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                      {[
+                        ...recentYouTubeVideos.filter((v) => v.isShort),
+                        ...recentYouTubeVideos.filter((v) => !v.isShort),
+                      ].map((item) =>
+                        renderVideoCard({
+                          videoId: item.videoId,
+                          title: item.title,
+                          channelTitle: item.isShort ? 'SyrtisPlayer Shorts' : 'SyrtisPlayer',
+                          thumbnailUrl: buildYouTubeThumbnailUrl(item.videoId),
+                          publishedAt: null,
+                          durationSeconds: null,
+                          viewCount: null,
+                          description: '',
+                          isShort: item.isShort,
+                        })
+                      )}
+                    </div>
+                  ) : (
+                    <div className={`w-full rounded-2xl px-5 py-10 text-center ${GLASS_CARD}`}>
+                      <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-white/10 backdrop-blur-md">
+                        <Film className="h-5 w-5 text-white" />
+                      </div>
+                      <p className="text-sm font-medium text-white/85">SyrtisPlayer Shorts</p>
+                      <p className="mt-1.5 text-xs text-white/60">
+                        {isJa
+                          ? '上のバーから Shorts の URL または動画ID を入力して再生してください。'
+                          : 'Paste a Shorts URL or video ID in the bar above to watch in vertical format.'}
+                      </p>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1834,20 +1772,20 @@ export function YouTubeViewport({
           {parsed.view === 'search' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <h1 className="text-base font-semibold text-white">
+                <h1 className="text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
                   {parsed.query
                     ? isJa
                       ? `「${parsed.query}」の検索結果`
                       : `Search results for "${parsed.query}"`
                     : isJa
-                      ? 'YouTube 検索'
-                      : 'YouTube Search'}
+                      ? 'SyrtisPlayer 検索'
+                      : 'SyrtisPlayer Search'}
                 </h1>
                 {searchItems.length > 0 && (
                   <button
                     type="button"
                     onClick={() => onNavigate(buildYouTubeHomeUrl())}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white/80 hover:bg-white/20"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/[0.12] bg-black/30 px-2.5 py-1.5 text-xs text-white/85 backdrop-blur-md hover:bg-black/45"
                   >
                     <RefreshCw className="h-3 w-3" />
                     <span>{isJa ? 'ホーム' : 'Home'}</span>
@@ -1858,7 +1796,7 @@ export function YouTubeViewport({
               {searchLoading && (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                   {Array.from({ length: 8 }).map((_, i) => (
-                    <div key={i} className="overflow-hidden rounded-xl bg-[#181818] animate-pulse">
+                    <div key={i} className={`overflow-hidden rounded-2xl animate-pulse ${GLASS_CARD}`}>
                       <div className="aspect-video w-full bg-white/10" />
                       <div className="space-y-2 p-3">
                         <div className="h-3.5 w-4/5 rounded bg-white/10" />
@@ -1870,10 +1808,10 @@ export function YouTubeViewport({
               )}
 
               {!searchLoading && searchConfigured === false && (
-                <div className="space-y-3 rounded-2xl border border-white/10 bg-[#181818] p-5">
+                <div className={`space-y-3 rounded-2xl p-5 ${GLASS_CARD}`}>
                   <div className="flex items-start gap-2.5">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#ff4d6d]" />
-                    <div className="space-y-1 text-xs leading-relaxed text-white/75">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-200" />
+                    <div className="space-y-1 text-xs leading-relaxed text-white/80">
                       <p className="font-semibold text-white">
                         {isJa
                           ? 'YouTube Data API v3 キーが未設定です'
@@ -1881,8 +1819,8 @@ export function YouTubeViewport({
                       </p>
                       <p>
                         {isJa
-                          ? '動画検索を有効にするには、サーバー環境変数 YOUTUBE_API_KEY を設定してください（APIキーはブラウザに公開されません）。動画URL・動画ID の直接入力再生はそのまま利用できます。'
-                          : 'Set YOUTUBE_API_KEY on the server to enable YouTube Data API v3 search (keys stay strictly server-side). You can still play any video by pasting its URL or video ID.'}
+                          ? 'キーワード検索を有効にするには、サーバー環境変数 YOUTUBE_API_KEY を設定してください（APIキーはブラウザに公開されません）。動画URL・動画ID の直接入力再生はそのまま利用できます。'
+                          : 'Set YOUTUBE_API_KEY on the server to enable keyword search (keys stay strictly server-side). You can still play any video by pasting its URL or video ID.'}
                       </p>
                     </div>
                   </div>
@@ -1892,11 +1830,11 @@ export function YouTubeViewport({
                       value={directInput}
                       onChange={(e) => setDirectInput(e.target.value)}
                       placeholder="https://www.youtube.com/watch?v=... or video ID"
-                      className="h-9 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#0f0f0f] px-3 font-mono text-xs text-white focus:border-[#ff0033] focus:outline-none"
+                      className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.16] bg-black/35 px-3 font-mono text-xs text-white focus:border-white/45 focus:outline-none"
                     />
                     <button
                       type="submit"
-                      className="h-9 shrink-0 cursor-pointer rounded-lg bg-[#ff0033] px-4 text-xs font-semibold text-white hover:bg-[#e6002e]"
+                      className="h-9 shrink-0 cursor-pointer rounded-lg bg-white/90 px-4 text-xs font-semibold text-neutral-950 hover:bg-white"
                     >
                       {isJa ? 'URLから開く' : 'Open URL'}
                     </button>
@@ -1905,14 +1843,14 @@ export function YouTubeViewport({
               )}
 
               {!searchLoading && searchError && (
-                <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-950/30 px-4 py-3 text-xs text-red-200">
+                <div className="flex items-center gap-2 rounded-2xl border border-red-400/30 bg-red-950/35 px-4 py-3 text-xs text-red-200 backdrop-blur-xl">
                   <AlertCircle className="h-4 w-4 shrink-0" />
                   <span>{searchError}</span>
                 </div>
               )}
 
               {!searchLoading && searchConfigured && searchItems.length === 0 && !searchError && (
-                <p className="rounded-xl border border-white/10 bg-[#181818] p-6 text-center text-sm text-white/60">
+                <p className={`rounded-2xl p-6 text-center text-sm text-white/65 ${GLASS_CARD}`}>
                   {isJa ? '一致する動画が見つかりませんでした。' : 'No matching videos found.'}
                 </p>
               )}
@@ -1928,7 +1866,7 @@ export function YouTubeViewport({
                         type="button"
                         disabled={!prevPageToken}
                         onClick={() => prevPageToken && setActivePageToken(prevPageToken)}
-                        className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg bg-[#222222] px-4 text-xs font-medium text-white hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/[0.14] bg-black/35 px-4 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <ChevronLeft className="h-4 w-4" />
                         <span>{isJa ? '前へ' : 'Previous'}</span>
@@ -1937,7 +1875,7 @@ export function YouTubeViewport({
                         type="button"
                         disabled={!nextPageToken}
                         onClick={() => nextPageToken && setActivePageToken(nextPageToken)}
-                        className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg bg-[#222222] px-4 text-xs font-medium text-white hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/[0.14] bg-black/35 px-4 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <span>{isJa ? '次へ' : 'Next'}</span>
                         <ChevronRight className="h-4 w-4" />
@@ -1952,24 +1890,24 @@ export function YouTubeViewport({
           {/* MUSIC VIEW */}
           {parsed.view === 'music' && (
             <div className="space-y-5">
-              <div className="rounded-2xl border border-[#ff0033]/25 bg-gradient-to-r from-[#2b0910] via-[#1a1a1a] to-[#141414] p-5">
+              <div className={`rounded-2xl p-5 ${GLASS_CARD}`}>
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#ff0033]">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 backdrop-blur-md">
                     <Music className="h-5 w-5 text-white" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <h1 className="text-lg font-semibold text-white">YouTube Music</h1>
-                    <p className="mt-0.5 text-xs text-white/70">
+                    <h1 className="text-lg font-semibold text-white">SyrtisPlayer Music</h1>
+                    <p className="mt-0.5 text-xs text-white/75">
                       {isJa
-                        ? 'YouTube Music のURLはプロキシを通さず内蔵画面で開きます。動画IDが含まれる楽曲は yt-dlp または公式 YouTube IFrame Player API で再生できます。'
-                        : 'YouTube Music URLs open in the built-in viewer instead of the proxy. Tracks with a video ID play via yt-dlp or the official YouTube IFrame Player API.'}
+                        ? 'YouTube Music のURLはプロキシを通さず SyrtisPlayer で開きます。動画IDが含まれる楽曲は yt-dlp または公式プレーヤーで再生できます。'
+                        : 'YouTube Music URLs open in SyrtisPlayer instead of the proxy. Tracks with a video ID play via yt-dlp or the official player.'}
                     </p>
                   </div>
                   <a
                     href="https://music.youtube.com/"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-2 text-xs font-medium text-white hover:bg-white/20"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-medium text-white backdrop-blur-md hover:bg-white/20"
                   >
                     <span>{isJa ? '公式を開く' : 'Open official'}</span>
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -1991,9 +1929,9 @@ export function YouTubeViewport({
                     onBack={handleBackAction}
                   />
                   {videoDetail && (
-                    <div className="rounded-xl border border-white/10 bg-[#181818] p-4">
+                    <div className={`rounded-2xl p-4 ${GLASS_CARD}`}>
                       <h2 className="text-base font-semibold text-white">{videoDetail.title}</h2>
-                      <p className="mt-1 text-xs text-white/60">{videoDetail.channelTitle}</p>
+                      <p className="mt-1 text-xs text-white/65">{videoDetail.channelTitle}</p>
                     </div>
                   )}
                 </div>
@@ -2006,9 +1944,9 @@ export function YouTubeViewport({
               )}
 
               {parsed.query && !searchLoading && searchConfigured === false && (
-                <div className="rounded-xl border border-white/10 bg-[#181818] p-4 text-xs text-white/70">
+                <div className={`rounded-2xl p-4 text-xs text-white/75 ${GLASS_CARD}`}>
                   {isJa
-                    ? 'YouTube Music 検索を有効にするには、サーバー環境変数 YOUTUBE_API_KEY を設定してください。'
+                    ? 'SyrtisPlayer Music 検索を有効にするには、サーバー環境変数 YOUTUBE_API_KEY を設定してください。'
                     : 'Set YOUTUBE_API_KEY on the server to enable music search.'}
                 </div>
               )}
