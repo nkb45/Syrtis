@@ -135,15 +135,13 @@ export function AddressToolbar({
       ? `Headless ${engineLabel} isolated session`
       : mode === 'browser_plus'
         ? 'SyrScram Scramjet separate-origin session'
-        : mode === 'reader'
-          ? 'Reader mode — clean article view'
-          : mode === 'browser'
-            ? 'SyrEngine isolated encrypted session'
-            : session.status === 'ready'
-              ? 'HTML encrypted session — click to rotate key'
-              : session.status === 'error'
-                ? session.error || 'Connection error — click to retry'
-                : 'Connecting...';
+        : mode === 'browser'
+          ? 'SyrEngine isolated encrypted session'
+          : session.status === 'ready'
+            ? 'HTML encrypted session — click to rotate key'
+            : session.status === 'error'
+              ? session.error || 'Connection error — click to retry'
+              : 'Connecting...';
 
   const urlBarFocusClass = 'focus-within:border-white/40 focus-within:bg-black/50';
 

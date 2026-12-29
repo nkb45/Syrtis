@@ -47,13 +47,6 @@ const ENGINE_ITEMS: EngineHelpItem[] = [
     en: 'Mirrors rendered page layout safely. Lightweight with selectable text.',
   },
   {
-    id: 'reader',
-    name: 'Reader',
-    dotClass: 'bg-black ring-1 ring-white/45',
-    ja: '広告や重いスクリプトを省き、本文と画像だけを快適に読める記事モードです。',
-    en: 'Clean distraction-free article reader stripping ads and heavy scripts.',
-  },
-  {
     id: 'html',
     name: 'HTML',
     dotClass: 'bg-white/90',

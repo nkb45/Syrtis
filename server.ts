@@ -15,7 +15,6 @@ import { createBrowserProxyRouter } from './server/routes/browserProxyRoutes.ts'
 import { createCryptoRouter } from './server/routes/cryptoRoutes.ts';
 import { createHeadlessRouter } from './server/routes/headlessRoutes.ts';
 import { createProxyRouter } from './server/routes/proxyRoutes.ts';
-import { createReaderRouter } from './server/routes/readerRoutes.ts';
 import { createSearchRouter } from './server/routes/searchRoutes.ts';
 import { createStateRouter } from './server/routes/stateRoutes.ts';
 import { createVBrowserPlusRouter } from './server/routes/vbrowserPlusRoutes.ts';
@@ -107,7 +106,6 @@ export async function createHorizonServer(deps: HorizonServerDeps = {}) {
 
   app.use('/api/crypto', createCryptoRouter());
   app.use('/api/search', createSearchRouter({ appConfig: config }));
-  app.use('/', createReaderRouter());
   app.use('/', createVBrowserPlusRouter({ appConfig: config, tokenManager: wispTokenManager }));
   if (config.vbrowserPlusEnabled && config.vbrowserPlusAllowSameOrigin) {
     app.use('/', createScramjetRuntimeRouter(config, wispTokenManager));

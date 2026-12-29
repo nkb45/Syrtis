@@ -1,4 +1,4 @@
-export type ProxyMode = 'html' | 'browser' | 'browser_plus' | 'headless' | 'reader';
+export type ProxyMode = 'html' | 'browser' | 'browser_plus' | 'headless';
 
 export interface BrowserTab {
   id: string;

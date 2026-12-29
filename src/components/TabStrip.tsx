@@ -1,4 +1,4 @@
-import { BookOpen, Globe, Plus, Search, X } from 'lucide-react';
+import { Globe, Plus, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { HeadlessRenderMode } from '../core/headlessClient';
@@ -51,14 +51,6 @@ function getTabModeIndicator(
       iconClass: 'text-violet-300/90',
       ringClass: 'border-t-violet-200',
       label: 'SyrScram',
-    };
-  }
-  if (proxyMode === 'reader') {
-    return {
-      dotClass: 'bg-black ring-1 ring-white/45',
-      iconClass: 'text-white/90',
-      ringClass: 'border-t-white/70',
-      label: 'Reader',
     };
   }
   if (proxyMode === 'headless') {
@@ -235,11 +227,7 @@ export function TabStrip({
                 ) : (
                   <span
                     className={`shrink-0 rounded-full transition-all duration-150 ${indicator.dotClass} ${
-                      tab.isLoading
-                        ? 'h-[5px] w-[5px]'
-                        : tabMode === 'reader'
-                          ? 'h-[8px] w-[8px]'
-                          : 'h-[7px] w-[7px]'
+                      tab.isLoading ? 'h-[5px] w-[5px]' : 'h-[7px] w-[7px]'
                     }`}
                   />
                 )}
@@ -326,8 +314,6 @@ export function TabStrip({
                     </span>
                     {hoveredIsSearch ? (
                       <Search className="h-3.5 w-3.5 text-white/45" aria-hidden="true" />
-                    ) : hoveredMode === 'reader' ? (
-                      <BookOpen className="h-3.5 w-3.5 text-white/45" aria-hidden="true" />
                     ) : (
                       <Globe className="h-3.5 w-3.5 text-white/45" aria-hidden="true" />
                     )}

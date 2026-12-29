@@ -35,7 +35,6 @@ const MODE_OPTIONS: Array<{ id: AppMode; label: string; dotClass: string }> = [
   { id: 'browser_plus', label: 'SyrScram', dotClass: 'bg-violet-300/90' },
   { id: 'headless', label: 'Headless', dotClass: 'bg-emerald-300/90' },
   { id: 'html', label: 'HTML', dotClass: 'bg-white/90' },
-  { id: 'reader', label: 'Reader', dotClass: 'bg-black ring-1 ring-white/45' },
 ];
 
 interface SettingsPopoverProps {

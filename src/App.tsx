@@ -16,7 +16,6 @@ import {
   PanicTapTracker,
   savePanicConfig,
 } from './core/panicKey';
-import type { ReaderArticle } from './core/readerClient';
 import { useUiLang } from './core/uiLang';
 import { useHorizonBrowser } from './core/browserEngine';
 import {
@@ -485,7 +484,6 @@ export default function App() {
   );
 
   const [searchReloadKeys, setSearchReloadKeys] = useState<Record<string, number>>({});
-  const [readerReloadKeys, setReaderReloadKeys] = useState<Record<string, number>>({});
   const [tabPreviews, setTabPreviews] = useState<Record<string, TabPreviewMeta>>({});
 
   const navigateUnified = useCallback(
@@ -538,34 +536,6 @@ export default function App() {
       const validation = normalizeAndValidateClientUrl(rawUrl);
       if (!validation.ok) {
         browser.applyExternalTabError(tabId, validation.reason);
-        return;
-      }
-
-      if (activeMode === 'reader') {
-        if (headlessTabMapRef.current[tabId]) {
-          closeOrReleaseHeadlessTab(tabId);
-        }
-        setTabPreviews((prev) => {
-          const next = { ...prev };
-          delete next[tabId];
-          return next;
-        });
-        browser.applyExternalNavigation(
-          tabId,
-          validation.normalizedUrl,
-          `reader:${validation.normalizedUrl}`,
-          'reader',
-          {
-            pushHistory: options.pushHistory,
-            nextHistoryIndex: options.nextHistoryIndex,
-          }
-        );
-        if (options.cacheBuster) {
-          setReaderReloadKeys((prev) => ({
-            ...prev,
-            [tabId]: (prev[tabId] ?? 0) + 1,
-          }));
-        }
         return;
       }
 
@@ -986,13 +956,6 @@ export default function App() {
       vbpCommandRef.current?.reload(activeTab.id, activeTab.currentUrl);
       return;
     }
-    if (activeTab.proxyMode === 'reader') {
-      setReaderReloadKeys((prev) => ({
-        ...prev,
-        [activeTab.id]: (prev[activeTab.id] ?? 0) + 1,
-      }));
-      return;
-    }
     const targetMode = activeTab.proxyMode ?? mode;
     void navigateUnified(activeTab.id, activeTab.currentUrl, {
       targetMode,
@@ -1319,9 +1282,7 @@ export default function App() {
         ? !hInitializing
         : mode === 'browser_plus'
           ? !vpInitializing && (vpConfig ? vpConfig.available : true)
-          : mode === 'reader'
-            ? true
-            : !vInitializing;
+          : !vInitializing;
   const sessionError =
     mode === 'html'
       ? browser.session.status === 'error'
@@ -1331,9 +1292,7 @@ export default function App() {
         ? hError
         : mode === 'browser_plus'
           ? vpError || (vpConfig && !vpConfig.available ? vpConfig.unavailableReason : null)
-          : mode === 'reader'
-            ? null
-            : vError;
+          : vError;
   const statusMessage =
     mode === 'html' && browser.session.status !== 'ready'
       ? browser.session.status === 'error'
@@ -1888,40 +1847,6 @@ export default function App() {
             onSearchNavigate={handleSearchNavigate}
             onOpenSearchResult={handleOpenSearchResult}
             onSearchLoadingChange={handleSearchLoadingChange}
-            readerReloadKeys={readerReloadKeys}
-            onReaderArticleLoaded={(tabId, article: ReaderArticle) => {
-              browser.applyExternalTabState(tabId, {
-                title: article.title,
-                displayUrl: article.url,
-                isLoading: false,
-                error: null,
-              });
-              setTabPreviews((prev) => ({
-                ...prev,
-                [tabId]: {
-                  image: article.leadImage,
-                  excerpt: article.excerpt,
-                },
-              }));
-            }}
-            onReaderLoadingChange={(tabId, isLoading) =>
-              browser.applyExternalTabState(tabId, { isLoading })
-            }
-            onOpenReaderLink={(tabId, url, opts) => {
-              const targetTabId = opts?.newTab ? browser.createNewTab() : tabId;
-              void navigateUnified(targetTabId, url, {
-                targetMode: 'reader',
-                pushHistory: true,
-              });
-            }}
-              onOpenReaderOriginal={(tabId, url) => {
-              setMode('browser');
-              void navigateUnified(tabId, url, {
-                targetMode: 'browser',
-                pushHistory: false,
-                cacheBuster: Date.now(),
-              });
-            }}
             onGoHome={handleGoHome}
             panicShortcutLabel={panicConfig.enabled ? formatPanicBinding(panicConfig.binding) : null}
             onCheckPanicKey={checkAndTriggerPanicKey}

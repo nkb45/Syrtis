@@ -20,12 +20,10 @@ import {
 import type { VBrowserPlusConfig, VBrowserPlusSession } from '../core/vbrowserPlusClient';
 import { isSearchUrl, parseSearchUrl } from '../core/urlUtils';
 import type { PanicKeyEventLike } from '../core/panicKey';
-import { type ReaderArticle } from '../core/readerClient';
 import { useUiLang } from '../core/uiLang';
 import { HeadlessDomViewport } from './HeadlessDomViewport';
 import { HeadlessViewport } from './HeadlessViewport';
 import { HomeHelpDialog } from './HomeHelpDialog';
-import { ReaderViewport } from './ReaderViewport';
 import { SearchResultsViewport } from './SearchResultsViewport';
 import { type VBrowserPlusHandle, VBrowserPlusViewport } from './VBrowserPlusViewport';
 
@@ -89,11 +87,6 @@ interface ProxyViewportProps {
   onSearchNavigate?: (tabId: string, searchUrl: string) => void;
   onOpenSearchResult?: (tabId: string, url: string, options?: { newTab?: boolean }) => void;
   onSearchLoadingChange?: (tabId: string, isLoading: boolean) => void;
-  readerReloadKeys?: Record<string, number>;
-  onReaderArticleLoaded?: (tabId: string, article: ReaderArticle) => void;
-  onReaderLoadingChange?: (tabId: string, isLoading: boolean) => void;
-  onOpenReaderLink?: (tabId: string, url: string, options?: { newTab?: boolean }) => void;
-  onOpenReaderOriginal?: (tabId: string, url: string) => void;
   onGoHome?: () => void;
   panicShortcutLabel?: string | null;
   onCheckPanicKey?: (ev: PanicKeyEventLike, isEditableTarget: boolean) => boolean;
@@ -147,11 +140,6 @@ export function ProxyViewport({
   onSearchNavigate,
   onOpenSearchResult,
   onSearchLoadingChange,
-  readerReloadKeys = {},
-  onReaderArticleLoaded,
-  onReaderLoadingChange,
-  onOpenReaderLink,
-  onOpenReaderOriginal,
   onGoHome,
   panicShortcutLabel,
   onCheckPanicKey,
@@ -346,7 +334,7 @@ export function ProxyViewport({
               return (
                 <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 pl-0.5 text-[10px]">
                   <div role="group" aria-label="Home proxy mode" className="flex items-center gap-2">
-                    {(['browser', 'browser_plus', 'headless', 'html', 'reader'] as const).map((m) => {
+                    {(['browser', 'browser_plus', 'headless', 'html'] as const).map((m) => {
                       const active = mode === m;
                       const label =
                         m === 'browser'
@@ -355,9 +343,7 @@ export function ProxyViewport({
                             ? 'SyrScram'
                             : m === 'headless'
                               ? 'Headless'
-                              : m === 'reader'
-                                ? 'Reader'
-                                : 'HTML';
+                              : 'HTML';
                       const vbpDisabledNotice =
                         m === 'browser_plus' &&
                         vbrowserPlusConfig &&
@@ -615,22 +601,6 @@ export function ProxyViewport({
               onToggleBlockMedia={(enabled) => onToggleHeadlessBlockMedia?.(enabled)}
               onCheckPanicKey={onCheckPanicKey}
               onError={(msg) => onHeadlessError?.(tab.id, msg)}
-            />
-          );
-        }
-
-        if (tab.proxyMode === 'reader') {
-          return (
-            <ReaderViewport
-              key={`reader-${tab.id}`}
-              url={tab.currentUrl}
-              isActive={isActive}
-              useChromeTopInset={useChromeTopInset}
-              reloadKey={readerReloadKeys[tab.id] ?? 0}
-              onArticleLoaded={(article) => onReaderArticleLoaded?.(tab.id, article)}
-              onLoadingChange={(loading) => onReaderLoadingChange?.(tab.id, loading)}
-              onOpenLink={(url, opts) => onOpenReaderLink?.(tab.id, url, opts)}
-              onOpenOriginal={(url) => onOpenReaderOriginal?.(tab.id, url)}
             />
           );
         }
