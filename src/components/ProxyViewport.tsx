@@ -8,7 +8,7 @@ import {
   type HeadlessTabSnapshot,
   isScreenshotSupported,
 } from '../core/headlessClient';
-import type { BrowserTab, ProxyMode } from '../core/types';
+import type { BrowserTab, HistoryItem, ProxyMode } from '../core/types';
 import {
   createInitialTypewriterState,
   getTypewriterDelayMs,
@@ -19,6 +19,7 @@ import {
 } from '../core/typewriterPrompt';
 import type { VBrowserPlusConfig, VBrowserPlusSession } from '../core/vbrowserPlusClient';
 import { isSearchUrl, parseSearchUrl } from '../core/urlUtils';
+import { isYouTubeUrl, parseYouTubeUrl } from '../core/youtubeUtils';
 import type { PanicKeyEventLike } from '../core/panicKey';
 import { useUiLang } from '../core/uiLang';
 import { HeadlessDomViewport } from './HeadlessDomViewport';
@@ -26,6 +27,7 @@ import { HeadlessViewport } from './HeadlessViewport';
 import { HomeHelpDialog } from './HomeHelpDialog';
 import { SearchResultsViewport } from './SearchResultsViewport';
 import { type VBrowserPlusHandle, VBrowserPlusViewport } from './VBrowserPlusViewport';
+import { YouTubeViewport } from './YouTubeViewport';
 
 interface ProxyViewportProps {
   tabs: BrowserTab[];
@@ -87,6 +89,11 @@ interface ProxyViewportProps {
   onSearchNavigate?: (tabId: string, searchUrl: string) => void;
   onOpenSearchResult?: (tabId: string, url: string, options?: { newTab?: boolean }) => void;
   onSearchLoadingChange?: (tabId: string, isLoading: boolean) => void;
+  youtubeReloadKeys?: Record<string, number>;
+  libraryHistory?: HistoryItem[];
+  onYouTubeNavigate?: (tabId: string, url: string, options?: { newTab?: boolean }) => void;
+  onYouTubeTitleUpdate?: (tabId: string, title: string) => void;
+  onYouTubeGoBack?: (tabId: string) => void;
   onGoHome?: () => void;
   panicShortcutLabel?: string | null;
   onCheckPanicKey?: (ev: PanicKeyEventLike, isEditableTarget: boolean) => boolean;
@@ -140,6 +147,11 @@ export function ProxyViewport({
   onSearchNavigate,
   onOpenSearchResult,
   onSearchLoadingChange,
+  youtubeReloadKeys = {},
+  libraryHistory = [],
+  onYouTubeNavigate,
+  onYouTubeTitleUpdate,
+  onYouTubeGoBack,
   onGoHome,
   panicShortcutLabel,
   onCheckPanicKey,
@@ -553,6 +565,27 @@ export function ProxyViewport({
           );
         }
 
+        if (tab.proxySrc === 'youtube' || isYouTubeUrl(tab.currentUrl)) {
+          const parsedYouTube = parseYouTubeUrl(tab.currentUrl);
+          if (!parsedYouTube) return null;
+          return (
+            <YouTubeViewport
+              key={`youtube-${tab.id}`}
+              parsed={parsedYouTube}
+              isActive={isActive}
+              useChromeTopInset={useChromeTopInset}
+              reloadKey={youtubeReloadKeys[tab.id] ?? 0}
+              canGoBack={tab.historyIndex > 0}
+              libraryHistory={libraryHistory}
+              onNavigate={(url, opts) => onYouTubeNavigate?.(tab.id, url, opts)}
+              onGoBack={() => onYouTubeGoBack?.(tab.id)}
+              onTitleUpdate={(title) => onYouTubeTitleUpdate?.(tab.id, title)}
+              onLoadingChange={(loading) => onSearchLoadingChange?.(tab.id, loading)}
+              onGoHome={onGoHome}
+            />
+          );
+        }
+
         if (tab.proxyMode === 'headless') {
           const htabId = headlessTabMap[tab.id];
           const tabSessionId = headlessTabSessions[tab.id] ?? headlessSessionId;
@@ -642,6 +675,8 @@ export function ProxyViewport({
             isVisible={
               !isHomeScreenVisible &&
               activeTab.proxySrc !== 'search' &&
+              activeTab.proxySrc !== 'youtube' &&
+              !isYouTubeUrl(activeTab.currentUrl) &&
               activeTab.proxyMode === 'browser_plus'
             }
             activeTabId={activeTab.id}

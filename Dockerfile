@@ -3,11 +3,14 @@ FROM node:22-bookworm-slim
 ARG LIGHTPANDA_VERSION=1.0.10
 ARG LIGHTPANDA_SHA256=""
 ARG LIGHTPANDA_SHA256_X86_64=72b2d02b9deddbd168e9aef5ee57636fd016585413d26f6d5846d48944343e82
+ARG YTDLP_VERSION=latest
+ARG YTDLP_SHA256=""
 
 ENV NODE_ENV=production \
     PORT=10000 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
-    LIGHTPANDA_BINARY_PATH=/usr/local/bin/lightpanda
+    LIGHTPANDA_BINARY_PATH=/usr/local/bin/lightpanda \
+    YTDLP_BINARY_PATH=/usr/local/bin/yt-dlp
 
 WORKDIR /app
 
@@ -24,8 +27,8 @@ RUN if [ -f package-lock.json ]; then \
       NODE_OBSCURA_SKIP_DOWNLOAD=1 npm install --legacy-peer-deps --no-audit --no-fund --ignore-scripts; \
     fi
 
-# Install Playwright Chromium headless-shell + Obscura binary + pinned Lightpanda binary (~74 MB)
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+# Install Playwright Chromium headless-shell + Obscura binary + pinned Lightpanda binary (~74 MB) + yt-dlp
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates python3 \
     && npx playwright install --with-deps chromium --only-shell \
     && node node_modules/obscura-node/dist/utils/postinstall.js \
     && ARCH="$(uname -m)" \
@@ -39,6 +42,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && if [ -z "${EXPECTED_SHA256}" ] && [ "${LIGHTPANDA_VERSION}" = "1.0.10" ] && [ "${LP_ASSET}" = "lightpanda-x86_64-linux" ]; then EXPECTED_SHA256="${LIGHTPANDA_SHA256_X86_64}"; fi \
     && if [ -n "${EXPECTED_SHA256}" ]; then echo "${EXPECTED_SHA256}  /usr/local/bin/lightpanda" | sha256sum -c -; fi \
     && chmod 0755 /usr/local/bin/lightpanda \
+    && if [ "${YTDLP_VERSION}" = "latest" ]; then \
+      YTDLP_URL="https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"; \
+    else \
+      YTDLP_URL="https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp"; \
+    fi \
+    && curl -fsSL --retry 3 "${YTDLP_URL}" -o /usr/local/bin/yt-dlp \
+    && if [ -n "${YTDLP_SHA256}" ]; then echo "${YTDLP_SHA256}  /usr/local/bin/yt-dlp" | sha256sum -c -; fi \
+    && chmod 0755 /usr/local/bin/yt-dlp \
+    && /usr/local/bin/yt-dlp --version \
     && SHELL_BIN="$(find /ms-playwright -maxdepth 4 -type f -name 'chrome-headless-shell' | head -n 1)" \
     && test -x "${SHELL_BIN}" \
     && ln -sfn "$(dirname "${SHELL_BIN}")" /ms-playwright/chrome-headless-shell-linux64 \
@@ -49,7 +61,7 @@ COPY . .
 RUN npm run build
 
 # Run as a non-root user (the base node image provides 'node')
-RUN chown -R node:node /app /ms-playwright /usr/local/bin/lightpanda \
+RUN chown -R node:node /app /ms-playwright /usr/local/bin/lightpanda /usr/local/bin/yt-dlp \
     && chmod -R a+rX /ms-playwright
 USER node
 

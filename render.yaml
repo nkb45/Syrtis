@@ -53,3 +53,5 @@ services:
         value: "true"
       - key: HEADLESS_SCREENCAST_QUALITY
         value: "62"
+      - key: YTDLP_BINARY_PATH
+        value: /usr/local/bin/yt-dlp

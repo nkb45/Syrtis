@@ -316,7 +316,13 @@ function generateTabId(): string {
   return `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export function useHorizonBrowser() {
+export interface UseHorizonBrowserOptions {
+  onInterceptUrl?: (tabId: string, rawUrl: string, options?: { pushHistory?: boolean }) => boolean;
+}
+
+export function useHorizonBrowser(options: UseHorizonBrowserOptions = {}) {
+  const onInterceptUrlRef = useRef(options.onInterceptUrl);
+  onInterceptUrlRef.current = options.onInterceptUrl;
   const initialTabIdRef = useRef<string>(generateTabId());
   const [tabsState, dispatch] = useReducer(tabsReducer, undefined, () => ({
     tabs: [createEmptyTab(initialTabIdRef.current)],
@@ -630,6 +636,9 @@ export function useHorizonBrowser() {
         }
 
         const displayUrl = typeof data.displayUrl === 'string' ? data.displayUrl : '';
+        if (displayUrl && onInterceptUrlRef.current?.(data.tabId, displayUrl, { pushHistory: true })) {
+          return;
+        }
         const title = typeof data.title === 'string' ? data.title : displayUrl;
         dispatch({
           type: 'PAGE_LOADED_META',
@@ -659,9 +668,14 @@ export function useHorizonBrowser() {
         if (!expectedFrame || event.source !== expectedFrame.contentWindow) {
           return;
         }
-        if (typeof data.url === 'string' && navigateTabRef.current) {
-          dispatch({ type: 'SET_EXTERNAL_TAB_STATE', id: data.tabId, isLoading: true, error: null });
-          void navigateTabRef.current(data.tabId, data.url, { pushHistory: true });
+        if (typeof data.url === 'string') {
+          if (onInterceptUrlRef.current?.(data.tabId, data.url, { pushHistory: true })) {
+            return;
+          }
+          if (navigateTabRef.current) {
+            dispatch({ type: 'SET_EXTERNAL_TAB_STATE', id: data.tabId, isLoading: true, error: null });
+            void navigateTabRef.current(data.tabId, data.url, { pushHistory: true });
+          }
         }
         return;
       }
@@ -693,6 +707,14 @@ export function useHorizonBrowser() {
       const validation = normalizeAndValidateClientUrl(rawUrl);
       if (!validation.ok) {
         dispatch({ type: 'SET_TAB_ERROR', id: tabId, error: validation.reason });
+        return;
+      }
+
+      if (
+        onInterceptUrlRef.current?.(tabId, validation.normalizedUrl, {
+          pushHistory: options.pushHistory ?? true,
+        })
+      ) {
         return;
       }
 

@@ -1,10 +1,11 @@
-import { Globe, Plus, Search, X } from 'lucide-react';
+import { Globe, Play, Plus, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { HeadlessRenderMode } from '../core/headlessClient';
 import type { BrowserTab, ProxyMode } from '../core/types';
 import { useUiLang } from '../core/uiLang';
 import { isSearchUrl, parseSearchUrl } from '../core/urlUtils';
+import { isYouTubeUrl } from '../core/youtubeUtils';
 
 export type AppMode = ProxyMode;
 
@@ -156,13 +157,21 @@ export function TabStrip({
 
   const hoveredTab = hover ? tabs.find((t) => t.id === hover.tabId) ?? null : null;
   const hoveredIsSearch = hoveredTab ? hoveredTab.proxySrc === 'search' || isSearchUrl(hoveredTab.currentUrl) : false;
+  const hoveredIsYouTube = hoveredTab ? hoveredTab.proxySrc === 'youtube' || isYouTubeUrl(hoveredTab.currentUrl) : false;
   const hoveredIsHome = hoveredTab ? !hoveredTab.proxySrc : false;
   const hoveredMode = hoveredTab
-    ? hoveredIsSearch
+    ? hoveredIsSearch || hoveredIsYouTube
       ? mode
       : (hoveredTab.proxyMode ?? mode)
     : mode;
-  const hoveredIndicator = getTabModeIndicator(hoveredMode, headlessRenderMode);
+  const hoveredIndicator = hoveredIsYouTube
+    ? {
+        dotClass: 'bg-[#ff0033]',
+        iconClass: 'text-[#ff335c]',
+        ringClass: 'border-t-[#ff4d6d]',
+        label: 'YouTube (Built-in)',
+      }
+    : getTabModeIndicator(hoveredMode, headlessRenderMode);
   const hoveredMeta = hoveredTab ? tabPreviews[hoveredTab.id] : undefined;
   const hoveredHost = hoveredTab
     ? hoveredIsHome
@@ -191,8 +200,16 @@ export function TabStrip({
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
           const isSearchTab = tab.proxySrc === 'search';
-          const tabMode = isSearchTab ? mode : (tab.proxyMode ?? mode);
-          const indicator = getTabModeIndicator(tabMode, headlessRenderMode);
+          const isYouTubeTab = tab.proxySrc === 'youtube' || isYouTubeUrl(tab.currentUrl);
+          const tabMode = isSearchTab || isYouTubeTab ? mode : (tab.proxyMode ?? mode);
+          const indicator = isYouTubeTab
+            ? {
+                dotClass: 'bg-[#ff0033]',
+                iconClass: 'text-[#ff335c]',
+                ringClass: 'border-t-[#ff4d6d]',
+                label: 'YouTube (Built-in)',
+              }
+            : getTabModeIndicator(tabMode, headlessRenderMode);
           return (
             <div
               key={tab.id}
@@ -218,7 +235,13 @@ export function TabStrip({
                     className={`absolute inset-0 animate-spin rounded-full border-[1.5px] border-white/20 ${indicator.ringClass}`}
                   />
                 )}
-                {isSearchTab ? (
+                {isYouTubeTab ? (
+                  <Play
+                    className={`shrink-0 fill-current transition-all duration-150 ${indicator.iconClass} ${
+                      tab.isLoading ? 'h-[7px] w-[7px]' : 'h-[10px] w-[10px]'
+                    }`}
+                  />
+                ) : isSearchTab ? (
                   <Search
                     className={`shrink-0 transition-all duration-150 ${indicator.iconClass} ${
                       tab.isLoading ? 'h-[8px] w-[8px]' : 'h-[11px] w-[11px]'

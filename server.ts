@@ -18,6 +18,7 @@ import { createProxyRouter } from './server/routes/proxyRoutes.ts';
 import { createSearchRouter } from './server/routes/searchRoutes.ts';
 import { createStateRouter } from './server/routes/stateRoutes.ts';
 import { createVBrowserPlusRouter } from './server/routes/vbrowserPlusRoutes.ts';
+import { createYouTubeRouter } from './server/routes/youtubeRoutes.ts';
 import { logger } from './server/utils/logger.ts';
 import {
   isProxyOriginHostMatch,
@@ -106,6 +107,7 @@ export async function createHorizonServer(deps: HorizonServerDeps = {}) {
 
   app.use('/api/crypto', createCryptoRouter());
   app.use('/api/search', createSearchRouter({ appConfig: config }));
+  app.use('/api/youtube', createYouTubeRouter({ appConfig: config }));
   app.use('/', createVBrowserPlusRouter({ appConfig: config, tokenManager: wispTokenManager }));
   if (config.vbrowserPlusEnabled && config.vbrowserPlusAllowSameOrigin) {
     app.use('/', createScramjetRuntimeRouter(config, wispTokenManager));
