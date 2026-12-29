@@ -9,9 +9,9 @@ import {
   Flame,
   History,
   Home,
-  Link2,
   ListVideo,
   Maximize2,
+  Menu,
   Minimize2,
   Pause,
   Play,
@@ -23,8 +23,10 @@ import {
   X,
 } from 'lucide-react';
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type SyrTubeTheme, useSyrTubeTheme } from '../core/syrTubeTheme';
 import type { HistoryItem } from '../core/types';
 import { useUiLang } from '../core/uiLang';
+import { normalizeAndValidateClientUrl } from '../core/urlUtils';
 import {
   buildYouTubeStreamUrl,
   clearSearchHistory,
@@ -32,7 +34,6 @@ import {
   fetchYouTubePlaylist,
   fetchYouTubeRelated,
   fetchYouTubeSearch,
-  fetchYouTubeStatus,
   fetchYouTubeSuggestions,
   fetchYouTubeTrending,
   fetchYouTubeVideoMeta,
@@ -40,18 +41,15 @@ import {
   formatViewCount,
   loadAutoplayNext,
   loadSavedPlaylists,
-  loadSavedYouTubePlayerEngine,
   loadSearchHistory,
   removeSearchHistoryItem,
   saveAutoplayNext,
   saveSearchHistoryItem,
-  saveYouTubePlayerEngine,
   toggleSavedPlaylist,
   type SyrtisChannel,
   type SyrtisPlaylist,
   type SyrtisVideo,
   type YouTubeDurationFilter,
-  type YouTubePlayerEngine,
   type YouTubeQualityOption,
   type YouTubeSearchTypeFilter,
   type YouTubeSortFilter,
@@ -88,102 +86,11 @@ import {
   VideoSkeletonGrid,
 } from './SyrtisDiscoveryViews';
 
-interface YouTubePlayerInstance {
-  playVideo: () => void;
-  pauseVideo: () => void;
-  mute: () => void;
-  unMute: () => void;
-  isMuted: () => boolean;
-  getPlayerState: () => number;
-  destroy: () => void;
-}
-
-interface YouTubeNamespace {
-  Player: new (
-    element: HTMLElement | string,
-    options: {
-      videoId: string;
-      width?: string | number;
-      height?: string | number;
-      playerVars?: Record<string, string | number>;
-      events?: {
-        onReady?: (ev: { target: YouTubePlayerInstance }) => void;
-        onStateChange?: (ev: { data: number; target: YouTubePlayerInstance }) => void;
-        onError?: (ev: { data: number }) => void;
-      };
-    }
-  ) => YouTubePlayerInstance;
-  PlayerState?: {
-    ENDED: number;
-    PLAYING: number;
-    PAUSED: number;
-    BUFFERING: number;
-    CUED: number;
-  };
-}
-
-declare global {
-  interface Window {
-    YT?: YouTubeNamespace;
-    onYouTubeIframeAPIReady?: () => void;
-  }
-}
-
-let ytApiPromise: Promise<YouTubeNamespace> | null = null;
-
-function loadYouTubeIframeApi(): Promise<YouTubeNamespace> {
-  if (typeof window === 'undefined') {
-    return Promise.reject(new Error('Window is unavailable.'));
-  }
-  if (window.YT?.Player) {
-    return Promise.resolve(window.YT);
-  }
-  if (ytApiPromise) {
-    return ytApiPromise;
-  }
-
-  ytApiPromise = new Promise<YouTubeNamespace>((resolve, reject) => {
-    const existingScript = document.querySelector<HTMLScriptElement>(
-      'script[src="https://www.youtube.com/iframe_api"]'
-    );
-
-    const prevCallback = window.onYouTubeIframeAPIReady;
-    const timeoutId = window.setTimeout(() => {
-      ytApiPromise = null;
-      reject(new Error('YouTube IFrame Player API failed to load.'));
-    }, 15_000);
-
-    window.onYouTubeIframeAPIReady = () => {
-      window.clearTimeout(timeoutId);
-      if (typeof prevCallback === 'function') {
-        try {
-          prevCallback();
-        } catch {
-          // ignore previous handler errors
-        }
-      }
-      if (window.YT?.Player) {
-        resolve(window.YT);
-      } else {
-        ytApiPromise = null;
-        reject(new Error('YouTube Player API did not initialize.'));
-      }
-    };
-
-    if (!existingScript) {
-      const script = document.createElement('script');
-      script.src = 'https://www.youtube.com/iframe_api';
-      script.async = true;
-      script.onerror = () => {
-        window.clearTimeout(timeoutId);
-        ytApiPromise = null;
-        reject(new Error('Unable to load YouTube IFrame Player API script.'));
-      };
-      document.head.appendChild(script);
-    }
-  });
-
-  return ytApiPromise;
+function parseDirectHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  const validated = normalizeAndValidateClientUrl(trimmed);
+  return validated.ok ? validated.normalizedUrl : null;
 }
 
 interface YouTubeViewportProps {
@@ -200,342 +107,17 @@ interface YouTubeViewportProps {
   onGoHome?: () => void;
 }
 
-interface OfficialPlayerProps {
-  videoId: string;
-  startSeconds?: number;
-  isShort?: boolean;
-  isJa: boolean;
-  reloadKey: number;
-  onBack?: () => void;
-  onSwitchMode?: () => void;
-  switchModeLabel?: string;
-  onEnded?: () => void;
-}
-
-function OfficialYouTubePlayer({
-  videoId,
-  startSeconds,
-  isShort = false,
-  isJa,
-  reloadKey,
-  onBack,
-  onSwitchMode,
-  switchModeLabel,
-  onEnded,
-}: OfficialPlayerProps) {
-  const wrapperRef = useRef<HTMLDivElement | null>(null);
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const playerRef = useRef<YouTubePlayerInstance | null>(null);
-  const onEndedRef = useRef(onEnded);
-  onEndedRef.current = onEnded;
-  const [playerReady, setPlayerReady] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [embedError, setEmbedError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setPlayerReady(false);
-    setIsPlaying(false);
-    setEmbedError(null);
-
-    const hostEl = hostRef.current;
-    if (!hostEl) return;
-
-    // Fresh mount div per video so YT.Player.destroy() doesn't leave stale nodes
-    const mountDiv = document.createElement('div');
-    mountDiv.className = 'h-full w-full';
-    hostEl.replaceChildren(mountDiv);
-
-    loadYouTubeIframeApi()
-      .then((YT) => {
-        if (cancelled) return;
-        const player = new YT.Player(mountDiv, {
-          videoId,
-          width: '100%',
-          height: '100%',
-          playerVars: {
-            autoplay: 0,
-            controls: 1,
-            rel: 0,
-            modestbranding: 1,
-            playsinline: 1,
-            enablejsapi: 1,
-            origin: window.location.origin,
-            ...(startSeconds && startSeconds > 0 ? { start: Math.floor(startSeconds) } : {}),
-          },
-          events: {
-            onReady: (ev) => {
-              if (cancelled) return;
-              playerRef.current = ev.target;
-              setPlayerReady(true);
-              try {
-                setIsMuted(ev.target.isMuted());
-              } catch {
-                // ignore
-              }
-            },
-            onStateChange: (ev) => {
-              if (cancelled) return;
-              // YT.PlayerState.PLAYING === 1, PAUSED === 2, ENDED === 0
-              setIsPlaying(ev.data === 1 || ev.data === 3);
-              if (ev.data === 0) {
-                onEndedRef.current?.();
-              }
-            },
-            onError: (ev) => {
-              if (cancelled) return;
-              if (ev.data === 101 || ev.data === 150) {
-                setEmbedError(
-                  isJa
-                    ? 'この動画は投稿者によって外部埋め込み再生が制限されています。'
-                    : 'Embedding is disabled for this video by its owner.'
-                );
-              } else if (ev.data === 100) {
-                setEmbedError(
-                  isJa
-                    ? '動画が見つからないか、非公開に設定されています。'
-                    : 'This video was not found or is private.'
-                );
-              } else {
-                setEmbedError(
-                  isJa
-                    ? '公式プレーヤーで動画を読み込めませんでした。'
-                    : 'Unable to load this video in the official player.'
-                );
-              }
-            },
-          },
-        });
-        playerRef.current = player;
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setEmbedError(
-          err instanceof Error
-            ? err.message
-            : isJa
-              ? 'YouTube IFrame Player API の読み込みに失敗しました。'
-              : 'Failed to load YouTube IFrame Player API.'
-        );
-      });
-
-    return () => {
-      cancelled = true;
-      const active = playerRef.current;
-      playerRef.current = null;
-      if (active) {
-        try {
-          active.destroy();
-        } catch {
-          // ignore destroy errors
-        }
-      }
-      if (hostRef.current) {
-        hostRef.current.replaceChildren();
-      }
-    };
-  }, [isJa, reloadKey, startSeconds, videoId]);
-
-  useEffect(() => {
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
-
-  const handleTogglePlay = useCallback(() => {
-    const player = playerRef.current;
-    if (!player || !playerReady) return;
-    try {
-      const state = player.getPlayerState();
-      if (state === 1 || state === 3) {
-        player.pauseVideo();
-      } else {
-        player.playVideo();
-      }
-    } catch {
-      // ignore player errors
-    }
-  }, [playerReady]);
-
-  const handleToggleMute = useCallback(() => {
-    const player = playerRef.current;
-    if (!player || !playerReady) return;
-    try {
-      if (player.isMuted()) {
-        player.unMute();
-        setIsMuted(false);
-      } else {
-        player.mute();
-        setIsMuted(true);
-      }
-    } catch {
-      // ignore player errors
-    }
-  }, [playerReady]);
-
-  const handleToggleFullscreen = useCallback(async () => {
-    const el = wrapperRef.current;
-    if (!el) return;
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else if (el.requestFullscreen) {
-        await el.requestFullscreen();
-      }
-    } catch {
-      // Fullscreen may be blocked by iframe/browser policy
-    }
-  }, []);
-
-  const watchExternalUrl = isShort
-    ? buildYouTubeShortsUrl(videoId)
-    : buildYouTubeWatchUrl(videoId, startSeconds);
-
-  return (
-    <div
-      ref={wrapperRef}
-      className={`flex flex-col overflow-hidden rounded-2xl border border-white/[0.16] bg-black/50 shadow-[0_18px_52px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.10)] backdrop-blur-xl ${
-        isShort ? 'mx-auto w-full max-w-[380px]' : 'w-full'
-      }`}
-    >
-      <div
-        className={`relative w-full bg-black ${
-          isFullscreen
-            ? 'flex-1'
-            : isShort
-              ? 'aspect-[9/16] max-h-[68vh]'
-              : 'aspect-video'
-        }`}
-      >
-        <div ref={hostRef} className="h-full w-full" />
-
-        {embedError && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-neutral-950/90 p-6 text-center backdrop-blur-md">
-            <img
-              src={buildYouTubeThumbnailUrl(videoId)}
-              alt=""
-              className="h-28 w-auto rounded-lg object-cover opacity-50"
-            />
-            <div className="flex items-center gap-2 text-sm font-medium text-red-400">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{embedError}</span>
-            </div>
-            <a
-              href={watchExternalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-4 py-2 text-xs font-medium text-neutral-950 hover:bg-white"
-            >
-              <span>{isJa ? 'YouTube で開く' : 'Watch on YouTube'}</span>
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          </div>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.12] bg-black/45 px-3 py-2 backdrop-blur-xl">
-        <div className="flex items-center gap-1.5">
-          {onBack && (
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/10 px-2.5 text-xs font-medium text-white hover:bg-white/20"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>{isJa ? '戻る' : 'Back'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleTogglePlay}
-            disabled={!playerReady || Boolean(embedError)}
-            aria-label={isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/90 px-3 text-xs font-medium text-neutral-950 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            <span>{isPlaying ? (isJa ? '一時停止' : 'Pause') : isJa ? '再生' : 'Play'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleToggleMute}
-            disabled={!playerReady || Boolean(embedError)}
-            aria-label={isMuted ? (isJa ? 'ミュート解除' : 'Unmute') : isJa ? 'ミュート' : 'Mute'}
-            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white/85 hover:bg-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          {onSwitchMode && switchModeLabel && (
-            <button
-              type="button"
-              onClick={onSwitchMode}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/10 px-2.5 text-xs text-white/85 hover:bg-white/20 hover:text-white"
-            >
-              <Film className="h-3.5 w-3.5" />
-              <span>{switchModeLabel}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void handleToggleFullscreen()}
-            aria-label={
-              isFullscreen
-                ? isJa
-                  ? '全画面を終了'
-                  : 'Exit fullscreen'
-                : isJa
-                  ? '全画面表示'
-                  : 'Fullscreen'
-            }
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/10 px-2.5 text-xs text-white/85 hover:bg-white/20 hover:text-white"
-          >
-            {isFullscreen ? (
-              <Minimize2 className="h-3.5 w-3.5" />
-            ) : (
-              <Maximize2 className="h-3.5 w-3.5" />
-            )}
-            <span className="hidden sm:inline">
-              {isFullscreen
-                ? isJa
-                  ? '解除'
-                  : 'Exit'
-                : isJa
-                  ? '全画面'
-                  : 'Fullscreen'}
-            </span>
-          </button>
-          <a
-            href={watchExternalUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={isJa ? 'YouTube で開く' : 'Open on YouTube'}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white/75 hover:bg-white/20 hover:text-white"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 interface YtDlpPlayerProps {
   videoId: string;
   startSeconds?: number;
   isShort?: boolean;
   isJa: boolean;
   reloadKey: number;
+  theme?: SyrTubeTheme;
   onBack?: () => void;
   onSwitchMode?: () => void;
   switchModeLabel?: string;
   onEnded?: () => void;
-  onFallbackToOfficial: () => void;
   onMetaHint?: (meta: { title?: string; channelTitle?: string; durationSeconds?: number | null }) => void;
 }
 
@@ -545,13 +127,14 @@ function YtDlpVideoPlayer({
   isShort = false,
   isJa,
   reloadKey,
+  theme = 'syrtis',
   onBack,
   onSwitchMode,
   switchModeLabel,
   onEnded,
-  onFallbackToOfficial,
   onMetaHint,
 }: YtDlpPlayerProps) {
+  const isYt = theme === 'youtube';
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const didApplyInitialStartRef = useRef(false);
@@ -738,9 +321,9 @@ function YtDlpVideoPlayer({
   return (
     <div
       ref={wrapperRef}
-      className={`flex flex-col overflow-hidden rounded-xl border border-white/10 bg-black ${
-        isShort ? 'mx-auto w-full max-w-[380px]' : 'w-full'
-      }`}
+      className={`flex flex-col overflow-hidden bg-black ${
+        isYt ? 'rounded-xl' : 'rounded-xl border border-white/10'
+      } ${isShort ? 'mx-auto w-full max-w-[380px]' : 'w-full'}`}
     >
       <div
         className={`relative w-full bg-black ${
@@ -778,8 +361,8 @@ function YtDlpVideoPlayer({
               setErrorCode('STREAM_FAILED');
               setErrorMessage(
                 isJa
-                  ? 'yt-dlp ストリームの再生に失敗しました。再試行するか、公式プレーヤーに切り替えてください。'
-                  : 'Failed to play the yt-dlp stream. Retry or switch to the official player.'
+                  ? 'yt-dlp ストリームの再生に失敗しました。再試行してください。'
+                  : 'Failed to play the yt-dlp stream. Please retry.'
               );
               setIsPlaying(false);
             }}
@@ -822,16 +405,8 @@ function YtDlpVideoPlayer({
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
-                onClick={onFallbackToOfficial}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white/90 px-4 text-xs font-medium text-neutral-950 hover:bg-white"
-              >
-                <Play className="h-3 w-3 fill-current" />
-                <span>{isJa ? '公式プレーヤーで再生' : 'Play in official player'}</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => setRetryCount((n) => n + 1)}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white/10 px-3.5 text-xs font-medium text-white hover:bg-white/20"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white/90 px-4 text-xs font-medium text-neutral-950 hover:bg-white"
               >
                 <RefreshCw className="h-3 w-3" />
                 <span>{isJa ? '再試行' : 'Retry'}</span>
@@ -843,8 +418,12 @@ function YtDlpVideoPlayer({
 
       {/* Seek bar */}
       {streamUrl && duration > 0 && (
-        <div className="flex items-center gap-2 border-t border-white/10 bg-[#121212] px-3 pt-2 pb-1">
-          <span className="w-10 shrink-0 text-right font-mono text-[10.5px] text-white/65">
+        <div
+          className={`flex items-center gap-2 px-3 pt-2 pb-1 ${
+            isYt ? 'bg-[#181818]' : 'border-t border-white/10 bg-[#121212]'
+          }`}
+        >
+          <span className="w-10 shrink-0 text-right font-mono text-[10.5px] text-white/65 tabular-nums">
             {formatDuration(currentTime) || '0:00'}
           </span>
           <input
@@ -855,15 +434,21 @@ function YtDlpVideoPlayer({
             value={Math.min(currentTime, duration)}
             onChange={(e) => handleSeek(Number(e.target.value))}
             aria-label={isJa ? 'シーク' : 'Seek'}
-            className="h-1.5 flex-1 cursor-pointer accent-white"
+            className={`h-1.5 flex-1 cursor-pointer ${isYt ? 'accent-[#ff0000]' : 'accent-white'}`}
           />
-          <span className="w-10 shrink-0 font-mono text-[10.5px] text-white/65">
+          <span className="w-10 shrink-0 font-mono text-[10.5px] text-white/65 tabular-nums">
             {formatDuration(duration) || '0:00'}
           </span>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.12] bg-black/45 px-3 py-2 backdrop-blur-xl">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 ${
+          isYt
+            ? 'bg-[#181818]'
+            : 'border-t border-white/[0.12] bg-black/45 backdrop-blur-xl'
+        }`}
+      >
         <div className="flex items-center gap-1.5">
           {onBack && (
             <button
@@ -965,84 +550,6 @@ function YtDlpVideoPlayer({
   );
 }
 
-interface YouTubePlayerPanelProps extends OfficialPlayerProps {
-  engine: YouTubePlayerEngine;
-  ytdlpAvailable: boolean | null;
-  onEngineChange: (next: YouTubePlayerEngine) => void;
-  onMetaHint?: (meta: { title?: string; channelTitle?: string; durationSeconds?: number | null }) => void;
-}
-
-function YouTubePlayerPanel({
-  engine,
-  ytdlpAvailable,
-  onEngineChange,
-  onMetaHint,
-  isShort = false,
-  isJa,
-  ...rest
-}: YouTubePlayerPanelProps) {
-  return (
-    <div className={`space-y-2 ${isShort ? 'mx-auto w-full max-w-[380px]' : 'w-full'}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div
-          role="tablist"
-          aria-label={isJa ? '再生方式' : 'Playback engine'}
-          className="inline-flex items-center rounded-xl border border-white/[0.14] bg-black/35 p-0.5 backdrop-blur-xl"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={engine === 'ytdlp'}
-            onClick={() => onEngineChange('ytdlp')}
-            className={`cursor-pointer rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-              engine === 'ytdlp'
-                ? 'bg-white/20 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                : 'text-white/65 hover:text-white'
-            }`}
-          >
-            yt-dlp{ytdlpAvailable === false ? (isJa ? '（未導入）' : ' (off)') : ''}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={engine === 'iframe'}
-            onClick={() => onEngineChange('iframe')}
-            className={`cursor-pointer rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-              engine === 'iframe'
-                ? 'bg-white/20 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                : 'text-white/65 hover:text-white'
-            }`}
-          >
-            {isJa ? '公式プレーヤー' : 'Official'}
-          </button>
-        </div>
-
-        <span className="text-[11px] text-white/45">
-          {engine === 'ytdlp'
-            ? isJa
-              ? 'サーバー yt-dlp 再生'
-              : 'Server yt-dlp stream'
-            : isJa
-              ? 'YouTube 公式埋め込み'
-              : 'Official YouTube embed'}
-        </span>
-      </div>
-
-      {engine === 'ytdlp' ? (
-        <YtDlpVideoPlayer
-          {...rest}
-          isShort={isShort}
-          isJa={isJa}
-          onFallbackToOfficial={() => onEngineChange('iframe')}
-          onMetaHint={onMetaHint}
-        />
-      ) : (
-        <OfficialYouTubePlayer {...rest} isShort={isShort} isJa={isJa} />
-      )}
-    </div>
-  );
-}
-
 export function YouTubeViewport({
   parsed,
   isActive,
@@ -1056,6 +563,10 @@ export function YouTubeViewport({
   onLoadingChange,
 }: YouTubeViewportProps) {
   const [uiLang] = useUiLang();
+  const [syrTubeTheme] = useSyrTubeTheme();
+  const isYtTheme = syrTubeTheme === 'youtube';
+  const [ytSidebarExpanded, setYtSidebarExpanded] = useState(true);
+  const [ytMobileDrawerOpen, setYtMobileDrawerOpen] = useState(false);
   const isJa = uiLang === 'ja';
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
@@ -1068,10 +579,6 @@ export function YouTubeViewport({
   const [savedPlaylists, setSavedPlaylists] = useState<SyrtisPlaylist[]>(() => loadSavedPlaylists());
   const [autoplayNext, setAutoplayNext] = useState<boolean>(() => loadAutoplayNext());
   const [region, setRegion] = useState<string>('JP');
-
-  const [directInput, setDirectInput] = useState('');
-  const [directError, setDirectError] = useState<string | null>(null);
-  const [showUrlBar, setShowUrlBar] = useState(false);
 
   // Search state
   const [searchSource, setSearchSource] = useState<'youtubejs' | 'data_api' | 'cache' | undefined>();
@@ -1110,11 +617,6 @@ export function YouTubeViewport({
   const [activePlaylistItems, setActivePlaylistItems] = useState<SyrtisVideo[]>([]);
   const [playedVideoIds, setPlayedVideoIds] = useState<Set<string>>(() => new Set());
 
-  const [ytdlpAvailable, setYtdlpAvailable] = useState<boolean | null>(null);
-  const [playerEngine, setPlayerEngine] = useState<YouTubePlayerEngine>(
-    () => loadSavedYouTubePlayerEngine() ?? 'ytdlp'
-  );
-
   const onLoadingChangeRef = useRef(onLoadingChange);
   onLoadingChangeRef.current = onLoadingChange;
   const onTitleUpdateRef = useRef(onTitleUpdate);
@@ -1124,11 +626,6 @@ export function YouTubeViewport({
   }, []);
   const handleChildTitleUpdate = useCallback((title: string) => {
     onTitleUpdateRef.current?.(title);
-  }, []);
-
-  const handleEngineChange = useCallback((next: YouTubePlayerEngine) => {
-    setPlayerEngine(next);
-    saveYouTubePlayerEngine(next);
   }, []);
 
   const handleToggleAutoplay = useCallback(() => {
@@ -1174,22 +671,6 @@ export function YouTubeViewport({
     []
   );
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let cancelled = false;
-    fetchYouTubeStatus(controller.signal).then((status) => {
-      if (cancelled || !status) return;
-      setYtdlpAvailable(status.ytdlpAvailable);
-      if (loadSavedYouTubePlayerEngine() === null && !status.ytdlpAvailable) {
-        setPlayerEngine('iframe');
-      }
-    });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, []);
-
   // Track played video IDs in current session
   useEffect(() => {
     if (!parsed.videoId) return;
@@ -1233,7 +714,14 @@ export function YouTubeViewport({
   // Debounced search suggestions
   useEffect(() => {
     const q = searchDraft.trim();
-    if (!searchFocused || !q || q.length > 100 || parseYouTubeUrl(q) || extractYouTubeVideoId(q)) {
+    if (
+      !searchFocused ||
+      !q ||
+      q.length > 100 ||
+      parseYouTubeUrl(q) ||
+      extractYouTubeVideoId(q) ||
+      parseDirectHttpUrl(q)
+    ) {
       setSuggestions([]);
       setActiveSuggestionIdx(-1);
       return;
@@ -1268,7 +756,7 @@ export function YouTubeViewport({
       seen.add(p.videoId);
       const cleanTitle =
         item.title && !item.title.startsWith('http')
-          ? item.title.replace(/^(SyrtisPlayer(\s+Shorts)?|YouTube|Shorts)\s*·\s*/i, '')
+          ? item.title.replace(/^((SyrTube|SyrtisPlayer)(\s+Shorts)?|YouTube|Shorts)\s*·\s*/i, '')
           : p.videoId;
       out.push({
         videoId: p.videoId,
@@ -1284,13 +772,13 @@ export function YouTubeViewport({
   useEffect(() => {
     if (parsed.view !== 'home') return;
     onLoadingChangeRef.current?.(false);
-    onTitleUpdateRef.current?.('SyrtisPlayer');
+    onTitleUpdateRef.current?.('SyrTube');
   }, [parsed.view, reloadKey]);
 
   useEffect(() => {
     if (parsed.view !== 'library') return;
     onLoadingChangeRef.current?.(false);
-    onTitleUpdateRef.current?.(isJa ? 'ライブラリ - SyrtisPlayer' : 'Library - SyrtisPlayer');
+    onTitleUpdateRef.current?.(isJa ? 'ライブラリ - SyrTube' : 'Library - SyrTube');
   }, [isJa, parsed.view, reloadKey]);
 
   // Load compact Trending preview on Home view
@@ -1322,13 +810,13 @@ export function YouTubeViewport({
   useEffect(() => {
     if (parsed.view !== 'shorts' || parsed.videoId) return;
     onLoadingChangeRef.current?.(false);
-    onTitleUpdateRef.current?.('SyrtisPlayer Shorts');
+    onTitleUpdateRef.current?.('SyrTube Shorts');
   }, [parsed.videoId, parsed.view, reloadKey]);
 
   useEffect(() => {
     if (parsed.view !== 'search' || parsed.query) return;
     onLoadingChangeRef.current?.(false);
-    onTitleUpdateRef.current?.(isJa ? 'SyrtisPlayer 検索' : 'SyrtisPlayer Search');
+    onTitleUpdateRef.current?.(isJa ? 'SyrTube 検索' : 'SyrTube Search');
   }, [isJa, parsed.query, parsed.view, reloadKey]);
 
   // Load Search results (YouTube.js primary, Data API v3 fallback)
@@ -1400,7 +888,7 @@ export function YouTubeViewport({
         setSearchLoading(false);
         setSearchLoadingMore(false);
         onLoadingChangeRef.current?.(false);
-        onTitleUpdateRef.current?.(`${parsed.query} - SyrtisPlayer`);
+        onTitleUpdateRef.current?.(`${parsed.query} - SyrTube`);
       })
       .catch(() => {
         if (cancelled) return;
@@ -1536,7 +1024,6 @@ export function YouTubeViewport({
       const parsedDirect = parseYouTubeUrl(q);
       if (parsedDirect) {
         setSearchDraft('');
-        setDirectError(null);
         onNavigate(parsedDirect.canonicalUrl);
         return;
       }
@@ -1544,12 +1031,18 @@ export function YouTubeViewport({
       const directId = extractYouTubeVideoId(q);
       if (directId) {
         setSearchDraft('');
-        setDirectError(null);
         onNavigate(
           parsed.view === 'shorts'
             ? buildYouTubeShortsUrl(directId)
             : buildYouTubeWatchUrl(directId)
         );
+        return;
+      }
+
+      const directHttpUrl = parseDirectHttpUrl(q);
+      if (directHttpUrl) {
+        setSearchDraft('');
+        onNavigate(directHttpUrl);
         return;
       }
 
@@ -1592,42 +1085,6 @@ export function YouTubeViewport({
         executeSearch(picked);
       }
     }
-  };
-
-  const handleDirectOpenSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    const raw = directInput.trim();
-    if (!raw) return;
-    const videoId = extractYouTubeVideoId(raw);
-    if (videoId) {
-      setDirectError(null);
-      setDirectInput('');
-      setShowUrlBar(false);
-      const parsedDirect = parseYouTubeUrl(raw);
-      if (parsedDirect) {
-        onNavigate(parsedDirect.canonicalUrl);
-      } else {
-        onNavigate(
-          parsed.view === 'shorts'
-            ? buildYouTubeShortsUrl(videoId)
-            : buildYouTubeWatchUrl(videoId)
-        );
-      }
-      return;
-    }
-    const parsedDirect = parseYouTubeUrl(raw);
-    if (parsedDirect) {
-      setDirectError(null);
-      setDirectInput('');
-      setShowUrlBar(false);
-      onNavigate(parsedDirect.canonicalUrl);
-      return;
-    }
-    setDirectError(
-      isJa
-        ? '有効な YouTube URL または 11文字の動画ID を入力してください。'
-        : 'Enter a valid YouTube URL or 11-character video ID.'
-    );
   };
 
   const handleBackAction = () => {
@@ -1681,14 +1138,22 @@ export function YouTubeViewport({
     return (
       <article
         key={`${playlistId || 'rel'}-${video.videoId}`}
-        className={`flex gap-2.5 rounded-xl p-2 text-left transition-colors hover:border-white/25 hover:bg-black/45 ${GLASS_CARD} ${
-          isCurrent ? 'border-white/35 bg-white/[0.12]' : ''
-        }`}
+        className={
+          isYtTheme
+            ? `flex gap-2 rounded-lg p-1 text-left transition-colors hover:bg-[#212121] ${
+                isCurrent ? 'bg-[#272727]' : ''
+              }`
+            : `flex gap-2.5 rounded-xl p-2 text-left transition-colors hover:border-white/25 hover:bg-black/45 ${GLASS_CARD} ${
+                isCurrent ? 'border-white/35 bg-white/[0.12]' : ''
+              }`
+        }
       >
         <button
           type="button"
           onClick={() => onNavigate(targetUrl)}
-          className="relative h-16 w-28 shrink-0 cursor-pointer overflow-hidden rounded-lg bg-black/60"
+          className={`relative shrink-0 cursor-pointer overflow-hidden rounded-lg ${
+            isYtTheme ? 'h-[94px] w-[168px] bg-[#212121]' : 'h-16 w-28 bg-black/60'
+          }`}
         >
           {thumb && (
             <img
@@ -1700,18 +1165,24 @@ export function YouTubeViewport({
             />
           )}
           {duration && (
-            <span className="absolute right-1 bottom-1 rounded bg-black/80 px-1 py-0.5 font-mono text-[9.5px] text-white">
+            <span className="absolute right-1 bottom-1 rounded bg-black/80 px-1 py-0.5 font-mono text-[10px] font-medium text-white tabular-nums">
               {duration}
             </span>
           )}
         </button>
-        <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="min-w-0 flex-1 space-y-0.5 py-0.5">
           <button
             type="button"
             onClick={() => onNavigate(targetUrl)}
             className="cursor-pointer text-left"
           >
-            <p className="line-clamp-2 text-xs font-medium text-white hover:underline">
+            <p
+              className={`line-clamp-2 font-medium ${
+                isYtTheme
+                  ? 'text-[13.5px] leading-snug text-[#f1f1f1]'
+                  : 'text-xs text-white hover:underline'
+              }`}
+            >
               {video.title}
             </p>
           </button>
@@ -1720,18 +1191,29 @@ export function YouTubeViewport({
               <button
                 type="button"
                 onClick={() => onNavigate(buildYouTubeChannelUrl(video.channelId!))}
-                className="block max-w-full cursor-pointer truncate text-[11px] text-white/60 hover:text-white hover:underline"
+                className={`block max-w-full cursor-pointer truncate text-[12px] ${
+                  isYtTheme
+                    ? 'text-[#aaaaaa] hover:text-[#f1f1f1]'
+                    : 'text-white/60 hover:text-white hover:underline'
+                }`}
               >
                 {video.channelName}
               </button>
             ) : (
-              <p className="truncate text-[11px] text-white/60">{video.channelName}</p>
+              <p className={`truncate text-[12px] ${isYtTheme ? 'text-[#aaaaaa]' : 'text-white/60'}`}>
+                {video.channelName}
+              </p>
             ))}
-          <div className="flex flex-wrap items-center gap-x-1.5 text-[10.5px] text-white/45">
+          <div
+            className={`flex flex-wrap items-center gap-x-1 text-[11px] tabular-nums ${
+              isYtTheme ? 'text-[#aaaaaa]' : 'text-white/45'
+            }`}
+          >
             {views && <span>{views}</span>}
+            {views && published && <span aria-hidden="true">·</span>}
             {published && <span>{published}</span>}
             {isPlayed && (
-              <span className="rounded bg-white/10 px-1 text-[9.5px] text-white/75">
+              <span className={isYtTheme ? 'ml-1 text-[10.5px] text-[#f1f1f1]/70' : 'rounded bg-white/10 px-1 text-[9.5px] text-white/75'}>
                 {isJa ? '視聴済み' : 'Watched'}
               </span>
             )}
@@ -1764,6 +1246,7 @@ export function YouTubeViewport({
       isJa={isJa}
       onNavigate={onNavigate}
       showDescription
+      theme={syrTubeTheme}
     />
   );
 
@@ -1778,33 +1261,134 @@ export function YouTubeViewport({
         : 'text-white/80 hover:bg-white/15 hover:text-white'
     }`;
 
+  const guideNavItems: ReadonlyArray<{
+    id: string;
+    label: string;
+    active: boolean;
+    icon: typeof Home;
+    onClick: () => void;
+  }> = [
+    {
+      id: 'home',
+      label: isJa ? 'ホーム' : 'Home',
+      active: parsed.view === 'home',
+      icon: Home,
+      onClick: () => {
+        setYtMobileDrawerOpen(false);
+        onNavigate(buildYouTubeHomeUrl());
+      },
+    },
+    {
+      id: 'shorts',
+      label: 'Shorts',
+      active: parsed.view === 'shorts',
+      icon: Film,
+      onClick: () => {
+        setYtMobileDrawerOpen(false);
+        onNavigate('https://www.youtube.com/shorts');
+      },
+    },
+    {
+      id: 'trending',
+      label: isJa ? 'トレンド' : 'Trending',
+      active: parsed.view === 'trending',
+      icon: Flame,
+      onClick: () => {
+        setYtMobileDrawerOpen(false);
+        onNavigate(buildYouTubeTrendingUrl());
+      },
+    },
+    {
+      id: 'search',
+      label: isJa ? '検索' : 'Search',
+      active: parsed.view === 'search',
+      icon: Search,
+      onClick: () => {
+        setYtMobileDrawerOpen(false);
+        onNavigate(buildYouTubeSearchUrl(searchDraft || ''));
+      },
+    },
+    {
+      id: 'library',
+      label: isJa ? 'ライブラリ' : 'Library',
+      active: parsed.view === 'library',
+      icon: ListVideo,
+      onClick: () => {
+        setYtMobileDrawerOpen(false);
+        onNavigate(buildYouTubeLibraryUrl());
+      },
+    },
+  ];
+
+  const isWatchView = parsed.view === 'watch' && Boolean(parsed.videoId);
+
+  const handleToggleYtMenu = () => {
+    if (isWatchView || (typeof window !== 'undefined' && window.innerWidth < 1024)) {
+      setYtMobileDrawerOpen((prev) => !prev);
+    } else {
+      setYtSidebarExpanded((prev) => !prev);
+    }
+  };
+
   return (
     <div
-      className={`h-full w-full flex-1 flex-col overflow-hidden bg-transparent text-white ${
-        isActive ? 'flex' : 'hidden'
-      } ${useChromeTopInset ? 'pt-[72px]' : ''}`}
+      className={`h-full w-full flex-1 flex-col overflow-hidden ${
+        isYtTheme ? 'bg-[#0f0f0f] text-[#f1f1f1]' : 'bg-transparent text-white'
+      } ${isActive ? 'flex' : 'hidden'} ${useChromeTopInset ? 'pt-[72px]' : ''}`}
     >
-      {/* Frosted SyrtisPlayer Header */}
-      <div className="relative z-20 flex shrink-0 flex-wrap items-center gap-2 border-b border-white/[0.12] bg-black/28 px-3 py-2 shadow-[0_6px_28px_rgba(0,0,0,0.22)] backdrop-blur-xl backdrop-saturate-150 sm:gap-3 sm:px-5 lg:flex-nowrap">
+      {/* Header: Authentic YouTube masthead or frosted Syrtis header */}
+      <div
+        className={
+          isYtTheme
+            ? 'relative z-20 flex h-auto shrink-0 flex-wrap items-center justify-between gap-2 bg-[#0f0f0f] px-3 py-2 sm:px-4 lg:h-14 lg:flex-nowrap lg:py-0'
+            : 'relative z-20 flex shrink-0 flex-wrap items-center gap-2 border-b border-white/[0.12] bg-black/28 px-3 py-2 shadow-[0_6px_28px_rgba(0,0,0,0.22)] backdrop-blur-xl backdrop-saturate-150 sm:gap-3 sm:px-5 lg:flex-nowrap'
+        }
+      >
         <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleBackAction}
-            aria-label={isJa ? '戻る' : 'Back'}
-            title={isJa ? '戻る' : 'Back'}
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white/85 hover:bg-white/15 hover:text-white"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </button>
+          {isYtTheme ? (
+            <button
+              type="button"
+              onClick={handleToggleYtMenu}
+              aria-label={isJa ? 'メニュー' : 'Menu'}
+              title={isJa ? 'メニュー' : 'Menu'}
+              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-[#f1f1f1] hover:bg-[#272727]"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleBackAction}
+              aria-label={isJa ? '戻る' : 'Back'}
+              title={isJa ? '戻る' : 'Back'}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white/85 hover:bg-white/15 hover:text-white"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => onNavigate(buildYouTubeHomeUrl())}
-            className="flex cursor-pointer items-center gap-2 rounded-lg px-1 py-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-1 py-0.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
           >
-            <span className="flex items-baseline gap-1.5 text-[15px] font-semibold tracking-tight text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.65)]">
-              <span>SyrtisPlayer</span>
-              {parsed.view === 'shorts' && (
+            {isYtTheme && (
+              <span
+                aria-hidden="true"
+                className="flex h-[20px] w-[28px] shrink-0 items-center justify-center rounded-[6px] bg-[#ff0000]"
+              >
+                <span className="ml-0.5 block h-0 w-0 border-y-[4.5px] border-l-[7.5px] border-y-transparent border-l-white" />
+              </span>
+            )}
+            <span
+              className={
+                isYtTheme
+                  ? 'text-[18px] leading-none font-bold tracking-[-0.04em] text-[#f1f1f1]'
+                  : 'flex items-baseline gap-1.5 text-[15px] font-semibold tracking-tight text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.65)]'
+              }
+            >
+              <span>SyrTube</span>
+              {!isYtTheme && parsed.view === 'shorts' && (
                 <span className="text-[11px] font-medium text-white/60">Shorts</span>
               )}
             </span>
@@ -1812,10 +1396,19 @@ export function YouTubeViewport({
         </div>
 
         {/* Search box with debounced suggestions + history dropdown */}
-        <div ref={searchBoxRef} className="relative order-3 w-full min-w-0 lg:order-2 lg:mx-auto lg:max-w-lg lg:flex-1">
+        <div
+          ref={searchBoxRef}
+          className={`relative order-3 w-full min-w-0 lg:order-2 lg:mx-auto lg:flex-1 ${
+            isYtTheme ? 'lg:max-w-[580px]' : 'lg:max-w-lg'
+          }`}
+        >
           <form
             onSubmit={handleSearchSubmit}
-            className="flex h-9 w-full items-center overflow-hidden rounded-full border border-white/[0.16] bg-white/[0.06] backdrop-blur-md transition-colors focus-within:border-white/40 focus-within:bg-black/42"
+            className={
+              isYtTheme
+                ? 'flex h-10 w-full items-center overflow-hidden rounded-full border border-[#303030] bg-[#121212] transition-colors focus-within:border-[#3ea6ff]'
+                : 'flex h-9 w-full items-center overflow-hidden rounded-full border border-white/[0.16] bg-white/[0.06] backdrop-blur-md transition-colors focus-within:border-white/40 focus-within:bg-black/42'
+            }
           >
             <input
               type="text"
@@ -1829,14 +1422,18 @@ export function YouTubeViewport({
               placeholder={
                 parsed.view === 'shorts'
                   ? isJa
-                    ? '検索、または Shorts URL・動画ID を入力'
-                    : 'Search or paste Shorts URL / video ID'
+                    ? '検索、または URL・動画ID を入力'
+                    : 'Search or paste URL / video ID'
                   : isJa
-                    ? '動画を検索、または URL・動画ID を入力'
-                    : 'Search videos or paste URL / video ID'
+                    ? '検索、または URL・動画ID を入力'
+                    : 'Search or paste URL / video ID'
               }
               aria-label={isJa ? '検索' : 'Search'}
-              className="h-full min-w-0 flex-1 bg-transparent px-4 text-[13px] text-white placeholder:text-white/50 focus:outline-none"
+              className={`h-full min-w-0 flex-1 bg-transparent px-4 text-[14px] focus:outline-none ${
+                isYtTheme
+                  ? 'text-[#f1f1f1] placeholder:text-[#888888]'
+                  : 'text-[13px] text-white placeholder:text-white/50'
+              }`}
             />
             {searchDraft && (
               <button
@@ -1846,22 +1443,32 @@ export function YouTubeViewport({
                   setSuggestions([]);
                 }}
                 aria-label={isJa ? 'クリア' : 'Clear'}
-                className="flex h-full w-8 shrink-0 cursor-pointer items-center justify-center text-white/50 hover:text-white"
+                className="flex h-full w-9 shrink-0 cursor-pointer items-center justify-center text-white/55 hover:text-white"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             )}
             <button
               type="submit"
               aria-label={isJa ? '検索' : 'Search'}
-              className="flex h-full w-11 shrink-0 cursor-pointer items-center justify-center border-l border-white/[0.12] bg-white/[0.05] text-white/85 hover:bg-white/[0.16] hover:text-white"
+              className={
+                isYtTheme
+                  ? 'flex h-full w-16 shrink-0 cursor-pointer items-center justify-center border-l border-[#303030] bg-[#222222] text-[#f1f1f1] hover:bg-[#303030]'
+                  : 'flex h-full w-11 shrink-0 cursor-pointer items-center justify-center border-l border-white/[0.12] bg-white/[0.05] text-white/85 hover:bg-white/[0.16] hover:text-white'
+              }
             >
               <Search className="h-4 w-4" />
             </button>
           </form>
 
           {searchFocused && dropdownItems.length > 0 && (
-            <div className="absolute top-10 right-0 left-0 z-50 overflow-hidden rounded-2xl border border-white/[0.16] bg-neutral-950/92 py-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.6)] backdrop-blur-2xl">
+            <div
+              className={
+                isYtTheme
+                  ? 'absolute top-11 right-0 left-0 z-50 overflow-hidden rounded-2xl border border-[#303030] bg-[#212121] py-2 shadow-[0_12px_36px_rgba(0,0,0,0.65)]'
+                  : 'absolute top-10 right-0 left-0 z-50 overflow-hidden rounded-2xl border border-white/[0.16] bg-neutral-950/92 py-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.6)] backdrop-blur-2xl'
+              }
+            >
               {!searchDraft.trim() && (
                 <div className="flex items-center justify-between px-3.5 py-1 text-[10.5px] text-white/50">
                   <span>{isJa ? '検索履歴' : 'Recent searches'}</span>
@@ -1885,7 +1492,13 @@ export function YouTubeViewport({
                   <div
                     key={`${isHistory ? 'h' : 's'}-${item}`}
                     className={`flex items-center gap-2 px-3 py-1.5 text-xs ${
-                      isActiveIdx ? 'bg-white/15 text-white' : 'text-white/85 hover:bg-white/10'
+                      isActiveIdx
+                        ? isYtTheme
+                          ? 'bg-[#383838] text-[#f1f1f1]'
+                          : 'bg-white/15 text-white'
+                        : isYtTheme
+                          ? 'text-[#f1f1f1] hover:bg-[#303030]'
+                          : 'text-white/85 hover:bg-white/10'
                     }`}
                   >
                     <button
@@ -1924,111 +1537,167 @@ export function YouTubeViewport({
           )}
         </div>
 
-        {/* Navigation: ホーム / トレンド / 検索 / Shorts / ライブラリ (NO Music) */}
-        <nav
-          aria-label="SyrtisPlayer navigation"
-          className="order-2 ml-auto flex shrink-0 items-center gap-1 lg:order-3 lg:ml-0"
-        >
-          <button
-            type="button"
-            onClick={() => onNavigate(buildYouTubeHomeUrl())}
-            aria-label={isJa ? 'ホーム' : 'Home'}
-            title={isJa ? 'ホーム' : 'Home'}
-            className={navBtnClass(parsed.view === 'home')}
+        {/* Navigation / Right Actions */}
+        {isYtTheme ? (
+          <div aria-hidden="true" className="hidden lg:order-3 lg:block lg:w-[132px] lg:shrink-0" />
+        ) : (
+          <nav
+            aria-label="SyrTube navigation"
+            className="order-2 ml-auto flex shrink-0 items-center gap-1 lg:order-3 lg:ml-0"
           >
-            <Home className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">{isJa ? 'ホーム' : 'Home'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate(buildYouTubeTrendingUrl())}
-            aria-label={isJa ? 'トレンド' : 'Trending'}
-            title={isJa ? 'トレンド' : 'Trending'}
-            className={navBtnClass(parsed.view === 'trending')}
-          >
-            <Flame className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">{isJa ? 'トレンド' : 'Trending'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate(buildYouTubeSearchUrl(searchDraft || ''))}
-            aria-label={isJa ? '検索' : 'Search'}
-            title={isJa ? '検索' : 'Search'}
-            className={navBtnClass(parsed.view === 'search')}
-          >
-            <Search className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">{isJa ? '検索' : 'Search'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('https://www.youtube.com/shorts')}
-            aria-label="Shorts"
-            title="Shorts"
-            className={navBtnClass(parsed.view === 'shorts')}
-          >
-            <Film className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">Shorts</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate(buildYouTubeLibraryUrl())}
-            aria-label={isJa ? 'ライブラリ' : 'Library'}
-            title={isJa ? 'ライブラリ' : 'Library'}
-            className={navBtnClass(parsed.view === 'library')}
-          >
-            <ListVideo className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">{isJa ? 'ライブラリ' : 'Library'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowUrlBar((prev) => !prev)}
-            aria-expanded={showUrlBar}
-            title={isJa ? 'URL / 動画ID から開く' : 'Open by URL or video ID'}
-            className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs font-medium backdrop-blur-md ${
-              showUrlBar
-                ? 'border border-white/25 bg-white/20 text-white'
-                : 'border border-white/[0.12] bg-white/[0.08] text-white/90 hover:bg-white/[0.18] hover:text-white'
-            }`}
-          >
-            <Link2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{isJa ? 'URL' : 'URL'}</span>
-          </button>
-        </nav>
+            <button
+              type="button"
+              onClick={() => onNavigate(buildYouTubeHomeUrl())}
+              aria-label={isJa ? 'ホーム' : 'Home'}
+              title={isJa ? 'ホーム' : 'Home'}
+              className={navBtnClass(parsed.view === 'home')}
+            >
+              <Home className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">{isJa ? 'ホーム' : 'Home'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate(buildYouTubeTrendingUrl())}
+              aria-label={isJa ? 'トレンド' : 'Trending'}
+              title={isJa ? 'トレンド' : 'Trending'}
+              className={navBtnClass(parsed.view === 'trending')}
+            >
+              <Flame className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">{isJa ? 'トレンド' : 'Trending'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate(buildYouTubeSearchUrl(searchDraft || ''))}
+              aria-label={isJa ? '検索' : 'Search'}
+              title={isJa ? '検索' : 'Search'}
+              className={navBtnClass(parsed.view === 'search')}
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">{isJa ? '検索' : 'Search'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('https://www.youtube.com/shorts')}
+              aria-label="Shorts"
+              title="Shorts"
+              className={navBtnClass(parsed.view === 'shorts')}
+            >
+              <Film className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Shorts</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate(buildYouTubeLibraryUrl())}
+              aria-label={isJa ? 'ライブラリ' : 'Library'}
+              title={isJa ? 'ライブラリ' : 'Library'}
+              className={navBtnClass(parsed.view === 'library')}
+            >
+              <ListVideo className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">{isJa ? 'ライブラリ' : 'Library'}</span>
+            </button>
+          </nav>
+        )}
       </div>
 
-      {/* Expandable direct URL / Video ID bar */}
-      {showUrlBar && (
-        <form
-          onSubmit={handleDirectOpenSubmit}
-          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/[0.12] bg-black/38 px-4 py-2.5 backdrop-blur-xl sm:px-6"
-        >
-          <input
-            type="text"
-            value={directInput}
-            onChange={(e) => {
-              setDirectInput(e.target.value);
-              if (directError) setDirectError(null);
-            }}
-            placeholder={
-              isJa
-                ? 'YouTube URL（watch / youtu.be / shorts / channel / playlist）または 11文字の動画ID を貼り付け'
-                : 'Paste a YouTube URL (watch / youtu.be / shorts / channel / playlist) or 11-char video ID'
-            }
-            className="h-9 min-w-[200px] flex-1 rounded-lg border border-white/[0.16] bg-black/35 px-3 font-mono text-xs text-white placeholder:font-sans placeholder:text-white/50 focus:border-white/45 focus:outline-none"
-          />
-          <button
-            type="submit"
-            className="h-9 shrink-0 cursor-pointer rounded-lg bg-white/90 px-4 text-xs font-medium text-neutral-950 hover:bg-white"
+      {/* Body Wrapper: Guide Sidebar (YouTube theme) + Main Scrollable Content */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {isYtTheme && !isWatchView && (
+          <aside
+            aria-label="SyrTube navigation"
+            className={`hidden shrink-0 flex-col overflow-y-auto bg-[#0f0f0f] py-2 lg:flex ${
+              ytSidebarExpanded ? 'w-[224px] px-3' : 'w-[72px] items-center px-1'
+            }`}
           >
-            {isJa ? '開く' : 'Open'}
-          </button>
-          {directError && <p className="w-full text-xs text-red-400">{directError}</p>}
-        </form>
-      )}
+            {ytSidebarExpanded ? (
+              <div className="space-y-0.5">
+                {guideNavItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={item.onClick}
+                      className={`flex h-10 w-full cursor-pointer items-center gap-5 rounded-[10px] px-3 text-[14px] whitespace-nowrap transition-colors ${
+                        item.active
+                          ? 'bg-[#272727] font-semibold text-[#f1f1f1]'
+                          : 'font-normal text-[#f1f1f1] hover:bg-[#212121]'
+                      }`}
+                    >
+                      <Icon className="h-5 w-5 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex w-full flex-col items-center gap-1">
+                {guideNavItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={item.onClick}
+                      className={`flex w-16 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] py-3 text-[10px] transition-colors ${
+                        item.active
+                          ? 'bg-[#272727] font-semibold text-[#f1f1f1]'
+                          : 'text-[#f1f1f1] hover:bg-[#212121]'
+                      }`}
+                    >
+                      <Icon className="h-5 w-5 shrink-0" />
+                      <span className="max-w-full truncate px-1">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </aside>
+        )}
+
+        {/* Mobile / Watch slide-over Guide Drawer (YouTube theme) */}
+        {isYtTheme && ytMobileDrawerOpen && (
+          <div className="absolute inset-0 z-40 flex">
+            <div
+              className="absolute inset-0 bg-black/60"
+              onClick={() => setYtMobileDrawerOpen(false)}
+              aria-hidden="true"
+            />
+            <aside
+              aria-label="SyrTube drawer navigation"
+              className="relative z-10 flex h-full w-[240px] flex-col overflow-y-auto bg-[#0f0f0f] p-3 shadow-2xl"
+            >
+              <div className="space-y-0.5">
+                {guideNavItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={item.onClick}
+                      className={`flex h-10 w-full cursor-pointer items-center gap-5 rounded-[10px] px-3 text-[14px] whitespace-nowrap transition-colors ${
+                        item.active
+                          ? 'bg-[#272727] font-semibold text-[#f1f1f1]'
+                          : 'text-[#f1f1f1] hover:bg-[#212121]'
+                      }`}
+                    >
+                      <Icon className="h-5 w-5 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </aside>
+          </div>
+        )}
 
       {/* Main Scrollable Content */}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-        <div className="mx-auto w-full max-w-[1320px]">
+      <div
+        ref={scrollRef}
+        className={`min-h-0 flex-1 overflow-y-auto ${
+          isYtTheme ? 'px-4 py-4 sm:px-6' : 'px-4 py-5 sm:px-6'
+        }`}
+      >
+        <div className={`mx-auto w-full ${isYtTheme ? 'max-w-[1680px]' : 'max-w-[1320px]'}`}>
           {/* HOME VIEW */}
           {parsed.view === 'home' && (
             <div className="space-y-7">
@@ -2036,15 +1705,25 @@ export function YouTubeViewport({
               <section className="space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
-                    <Flame className="h-4.5 w-4.5 text-white/90" />
-                    <h1 className="text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                    <Flame className={`h-4.5 w-4.5 ${isYtTheme ? 'text-[#f1f1f1]' : 'text-white/90'}`} />
+                    <h1
+                      className={
+                        isYtTheme
+                          ? 'text-lg font-bold tracking-tight text-[#f1f1f1]'
+                          : 'text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
+                      }
+                    >
                       {isJa ? 'トレンド・人気動画' : 'Trending & Popular'}
                     </h1>
                   </div>
                   <button
                     type="button"
                     onClick={() => onNavigate(buildYouTubeTrendingUrl())}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/[0.14] bg-black/30 px-3 py-1 text-xs text-white/85 backdrop-blur-md hover:bg-black/45 hover:text-white"
+                    className={
+                      isYtTheme
+                        ? 'inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#272727] px-3.5 py-1.5 text-xs font-medium text-[#f1f1f1] hover:bg-[#3f3f3f]'
+                        : 'inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/[0.14] bg-black/30 px-3 py-1 text-xs text-white/85 backdrop-blur-md hover:bg-black/45 hover:text-white'
+                    }
                   >
                     <span>{isJa ? 'すべて見る' : 'View all'}</span>
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -2052,20 +1731,25 @@ export function YouTubeViewport({
                 </div>
 
                 {homeTrendingLoading ? (
-                  <VideoSkeletonGrid count={4} />
+                  <VideoSkeletonGrid count={4} theme={syrTubeTheme} />
                 ) : homeTrending.length > 0 ? (
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                     {homeTrending.slice(0, 8).map((video) => (
                       <SyrtisVideoCard
                         key={video.videoId}
                         video={video}
                         isJa={isJa}
                         onNavigate={onNavigate}
+                        theme={syrTubeTheme}
                       />
                     ))}
                   </div>
                 ) : (
-                  <div className={`rounded-2xl px-5 py-6 text-center text-xs text-white/65 ${GLASS_CARD}`}>
+                  <div
+                    className={`rounded-2xl px-5 py-6 text-center text-xs ${
+                      isYtTheme ? 'bg-[#181818] text-[#aaaaaa]' : `${GLASS_CARD} text-white/65`
+                    }`}
+                  >
                     {isJa
                       ? 'トレンド動画を読み込めませんでした。トレンドページから再試行できます。'
                       : 'Trending videos are currently unavailable. Retry from the Trending page.'}
@@ -2078,26 +1762,35 @@ export function YouTubeViewport({
                 <section className="space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
-                      <ListVideo className="h-4 w-4 text-white/85" />
-                      <h2 className="text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                      <ListVideo className={`h-4 w-4 ${isYtTheme ? 'text-[#f1f1f1]' : 'text-white/85'}`} />
+                      <h2
+                        className={
+                          isYtTheme
+                            ? 'text-base font-bold text-[#f1f1f1]'
+                            : 'text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
+                        }
+                      >
                         {isJa ? '保存済みプレイリスト' : 'Saved Playlists'}
                       </h2>
                     </div>
                     <button
                       type="button"
                       onClick={() => onNavigate(buildYouTubeLibraryUrl())}
-                      className="text-xs text-white/65 hover:text-white hover:underline"
+                      className={`text-xs hover:underline ${
+                        isYtTheme ? 'text-[#aaaaaa] hover:text-[#f1f1f1]' : 'text-white/65 hover:text-white'
+                      }`}
                     >
                       {isJa ? 'ライブラリを開く' : 'Open library'}
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-4">
                     {savedPlaylists.slice(0, 4).map((pl) => (
                       <SyrtisPlaylistCard
                         key={pl.playlistId}
                         playlist={pl}
                         isJa={isJa}
                         onNavigate={onNavigate}
+                        theme={syrTubeTheme}
                       />
                     ))}
                   </div>
@@ -2108,13 +1801,25 @@ export function YouTubeViewport({
               <section className="space-y-3">
                 <div className="flex items-baseline justify-between gap-3">
                   <div className="flex items-center gap-2">
-                    <History className="h-4 w-4 text-white/85" />
-                    <h2 className="text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                    <History className={`h-4 w-4 ${isYtTheme ? 'text-[#f1f1f1]' : 'text-white/85'}`} />
+                    <h2
+                      className={
+                        isYtTheme
+                          ? 'text-base font-bold text-[#f1f1f1]'
+                          : 'text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
+                      }
+                    >
                       {isJa ? '最近視聴した動画' : 'Recently Watched'}
                     </h2>
                   </div>
                   {recentYouTubeVideos.length > 0 && (
-                    <span className="text-xs text-white/55 [text-shadow:0_1px_6px_rgba(0,0,0,0.75)]">
+                    <span
+                      className={`text-xs tabular-nums ${
+                        isYtTheme
+                          ? 'text-[#aaaaaa]'
+                          : 'text-white/55 [text-shadow:0_1px_6px_rgba(0,0,0,0.75)]'
+                      }`}
+                    >
                       {isJa
                         ? `${recentYouTubeVideos.length} 件`
                         : `${recentYouTubeVideos.length} items`}
@@ -2123,7 +1828,7 @@ export function YouTubeViewport({
                 </div>
 
                 {recentYouTubeVideos.length > 0 ? (
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                     {recentYouTubeVideos.slice(0, 12).map((item) => (
                       <SyrtisVideoCard
                         key={item.videoId}
@@ -2133,7 +1838,7 @@ export function YouTubeViewport({
                           description: null,
                           thumbnail: buildYouTubeThumbnailUrl(item.videoId),
                           channelId: null,
-                          channelName: item.isShort ? 'SyrtisPlayer Shorts' : 'SyrtisPlayer',
+                          channelName: item.isShort ? 'SyrTube Shorts' : 'SyrTube',
                           channelThumbnail: null,
                           viewCount: null,
                           publishedAt: null,
@@ -2144,15 +1849,20 @@ export function YouTubeViewport({
                         }}
                         isJa={isJa}
                         onNavigate={onNavigate}
+                        theme={syrTubeTheme}
                       />
                     ))}
                   </div>
                 ) : (
-                  <div className={`rounded-2xl px-5 py-8 text-center ${GLASS_CARD}`}>
-                    <p className="text-sm font-medium text-white/85">
+                  <div
+                    className={`rounded-2xl px-5 py-8 text-center ${
+                      isYtTheme ? 'bg-[#181818]' : GLASS_CARD
+                    }`}
+                  >
+                    <p className={`text-sm font-medium ${isYtTheme ? 'text-[#f1f1f1]' : 'text-white/85'}`}>
                       {isJa ? 'まだ視聴履歴がありません' : 'No watch history yet'}
                     </p>
-                    <p className="mt-1.5 text-xs text-white/60">
+                    <p className={`mt-1.5 text-xs ${isYtTheme ? 'text-[#aaaaaa]' : 'text-white/60'}`}>
                       {isJa
                         ? '上のバーから動画の検索、または YouTube URL・動画ID の入力で再生できます。'
                         : 'Search or paste a YouTube URL / video ID in the bar above to start watching.'}
@@ -2173,6 +1883,7 @@ export function YouTubeViewport({
               onNavigate={onNavigate}
               onLoadingChange={handleChildLoadingChange}
               onTitleUpdate={handleChildTitleUpdate}
+              theme={syrTubeTheme}
             />
           )}
 
@@ -2186,6 +1897,7 @@ export function YouTubeViewport({
               onNavigate={onNavigate}
               onLoadingChange={handleChildLoadingChange}
               onTitleUpdate={handleChildTitleUpdate}
+              theme={syrTubeTheme}
             />
           )}
 
@@ -2201,6 +1913,7 @@ export function YouTubeViewport({
               onNavigate={onNavigate}
               onLoadingChange={handleChildLoadingChange}
               onTitleUpdate={handleChildTitleUpdate}
+              theme={syrTubeTheme}
             />
           )}
 
@@ -2215,21 +1928,26 @@ export function YouTubeViewport({
               onRemoveSearchHistory={handleRemoveSearchHistory}
               onClearSearchHistory={handleClearSearchHistory}
               onNavigate={onNavigate}
+              theme={syrTubeTheme}
             />
           )}
 
           {/* WATCH VIEW */}
           {parsed.view === 'watch' && parsed.videoId && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_350px]">
-              <div className="min-w-0 space-y-4">
-                <YouTubePlayerPanel
+            <div
+              className={`grid grid-cols-1 gap-6 ${
+                isYtTheme
+                  ? 'mx-auto max-w-[1440px] lg:grid-cols-[minmax(0,1fr)_396px]'
+                  : 'lg:grid-cols-[minmax(0,1fr)_350px]'
+              }`}
+            >
+              <div className="min-w-0 space-y-3">
+                <YtDlpVideoPlayer
                   videoId={parsed.videoId}
                   startSeconds={parsed.startSeconds}
                   isJa={isJa}
                   reloadKey={reloadKey}
-                  engine={playerEngine}
-                  ytdlpAvailable={ytdlpAvailable}
-                  onEngineChange={handleEngineChange}
+                  theme={syrTubeTheme}
                   onMetaHint={handlePlayerMetaHint}
                   onEnded={handlePlayerEnded}
                   onBack={handleBackAction}
@@ -2237,45 +1955,77 @@ export function YouTubeViewport({
                   switchModeLabel="Shorts"
                 />
 
-                <div className={`rounded-2xl p-4 sm:p-5 ${GLASS_CARD}`}>
-                  <h1 className="text-lg font-semibold leading-snug text-white sm:text-xl">
-                    {videoDetail?.title ||
-                      (videoLoading
-                        ? isJa
-                          ? '動画情報を読み込み中...'
-                          : 'Loading video info...'
-                        : `SyrtisPlayer (${parsed.videoId})`)}
-                  </h1>
+                {isYtTheme ? (
+                  <div className="space-y-3">
+                    <h1 className="text-[20px] leading-snug font-bold tracking-tight text-[#f1f1f1]">
+                      {videoDetail?.title ||
+                        (videoLoading
+                          ? isJa
+                            ? '動画情報を読み込み中...'
+                            : 'Loading video info...'
+                          : `SyrTube (${parsed.videoId})`)}
+                    </h1>
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.12] pb-3">
-                    <div className="flex items-center gap-2.5">
-                      {videoDetail?.channelThumbnail ? (
-                        <img
-                          src={videoDetail.channelThumbnail}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          className="h-9 w-9 shrink-0 rounded-full border border-white/15 object-cover"
-                        />
-                      ) : (
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/15 text-sm font-semibold text-white/90">
-                          {(videoDetail?.channelTitle || 'S')[0].toUpperCase()}
-                        </span>
-                      )}
-                      <div>
-                        {videoDetail?.channelId ? (
-                          <button
-                            type="button"
-                            onClick={() => onNavigate(buildYouTubeChannelUrl(videoDetail.channelId!))}
-                            className="cursor-pointer text-left text-sm font-medium text-white hover:underline"
-                          >
-                            {videoDetail.channelTitle || videoDetail.channelId}
-                          </button>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        {videoDetail?.channelThumbnail ? (
+                          <img
+                            src={videoDetail.channelThumbnail}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="h-10 w-10 shrink-0 rounded-full bg-[#272727] object-cover"
+                          />
                         ) : (
-                          <p className="text-sm font-medium text-white">
-                            {videoDetail?.channelTitle || 'YouTube'}
-                          </p>
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#272727] text-sm font-semibold text-[#f1f1f1]">
+                            {(videoDetail?.channelTitle || 'S')[0].toUpperCase()}
+                          </span>
                         )}
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-white/60">
+                        <div>
+                          {videoDetail?.channelId ? (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate(buildYouTubeChannelUrl(videoDetail.channelId!))}
+                              className="cursor-pointer text-left text-[15px] font-semibold text-[#f1f1f1] hover:underline"
+                            >
+                              {videoDetail.channelTitle || videoDetail.channelId}
+                            </button>
+                          ) : (
+                            <p className="text-[15px] font-semibold text-[#f1f1f1]">
+                              {videoDetail?.channelTitle || 'YouTube'}
+                            </p>
+                          )}
+                          {videoDetail?.durationSeconds ? (
+                            <p className="text-[12px] text-[#aaaaaa] tabular-nums">
+                              {formatDuration(videoDetail.durationSeconds)}
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleToggleAutoplay}
+                        aria-pressed={autoplayNext}
+                        className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 text-xs font-medium transition-colors ${
+                          autoplayNext
+                            ? 'bg-[#f1f1f1] text-[#0f0f0f] hover:bg-white'
+                            : 'bg-[#272727] text-[#f1f1f1] hover:bg-[#3f3f3f]'
+                        }`}
+                      >
+                        <Play className="h-3 w-3" />
+                        <span>
+                          {isJa
+                            ? `自動再生: ${autoplayNext ? 'ON' : 'OFF'}`
+                            : `Autoplay: ${autoplayNext ? 'ON' : 'OFF'}`}
+                        </span>
+                      </button>
+                    </div>
+
+                    {(videoDetail?.description ||
+                      (videoDetail?.viewCount !== null && videoDetail?.viewCount !== undefined) ||
+                      videoDetail?.publishedAt) && (
+                      <div className="rounded-xl bg-[#272727] p-3 text-[13px] text-[#f1f1f1]">
+                        <div className="mb-1.5 flex flex-wrap items-center gap-2 font-semibold tabular-nums">
                           {videoDetail?.viewCount !== null &&
                             videoDetail?.viewCount !== undefined && (
                               <span>{formatViewCount(videoDetail.viewCount, isJa)}</span>
@@ -2283,61 +2033,139 @@ export function YouTubeViewport({
                           {videoDetail?.publishedAt && (
                             <span>{getDisplayPublished(videoDetail.publishedAt)}</span>
                           )}
-                          {videoDetail?.durationSeconds ? (
-                            <span className="font-mono">
-                              {formatDuration(videoDetail.durationSeconds)}
-                            </span>
-                          ) : null}
+                        </div>
+                        {videoDetail?.description && (
+                          <>
+                            <p
+                              className={`whitespace-pre-wrap leading-relaxed text-[#f1f1f1]/90 ${
+                                descExpanded ? '' : 'line-clamp-3'
+                              }`}
+                            >
+                              {videoDetail.description}
+                            </p>
+                            {videoDetail.description.length > 180 && (
+                              <button
+                                type="button"
+                                onClick={() => setDescExpanded((prev) => !prev)}
+                                className="mt-1.5 cursor-pointer text-[13px] font-semibold text-[#f1f1f1] hover:underline"
+                              >
+                                {descExpanded
+                                  ? isJa
+                                    ? '折りたたむ'
+                                    : 'Show less'
+                                  : isJa
+                                    ? '…もっと見る'
+                                    : '…more'}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className={`rounded-2xl p-4 sm:p-5 ${GLASS_CARD}`}>
+                    <h1 className="text-lg font-semibold leading-snug text-white sm:text-xl">
+                      {videoDetail?.title ||
+                        (videoLoading
+                          ? isJa
+                            ? '動画情報を読み込み中...'
+                            : 'Loading video info...'
+                          : `SyrTube (${parsed.videoId})`)}
+                    </h1>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.12] pb-3">
+                      <div className="flex items-center gap-2.5">
+                        {videoDetail?.channelThumbnail ? (
+                          <img
+                            src={videoDetail.channelThumbnail}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="h-9 w-9 shrink-0 rounded-full border border-white/15 object-cover"
+                          />
+                        ) : (
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/15 text-sm font-semibold text-white/90">
+                            {(videoDetail?.channelTitle || 'S')[0].toUpperCase()}
+                          </span>
+                        )}
+                        <div>
+                          {videoDetail?.channelId ? (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate(buildYouTubeChannelUrl(videoDetail.channelId!))}
+                              className="cursor-pointer text-left text-sm font-medium text-white hover:underline"
+                            >
+                              {videoDetail.channelTitle || videoDetail.channelId}
+                            </button>
+                          ) : (
+                            <p className="text-sm font-medium text-white">
+                              {videoDetail?.channelTitle || 'YouTube'}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-white/60">
+                            {videoDetail?.viewCount !== null &&
+                              videoDetail?.viewCount !== undefined && (
+                                <span>{formatViewCount(videoDetail.viewCount, isJa)}</span>
+                              )}
+                            {videoDetail?.publishedAt && (
+                              <span>{getDisplayPublished(videoDetail.publishedAt)}</span>
+                            )}
+                            {videoDetail?.durationSeconds ? (
+                              <span className="font-mono">
+                                {formatDuration(videoDetail.durationSeconds)}
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <button
-                      type="button"
-                      onClick={handleToggleAutoplay}
-                      aria-pressed={autoplayNext}
-                      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur-md transition-colors ${
-                        autoplayNext
-                          ? 'border border-white/25 bg-white/20 text-white'
-                          : 'border border-white/[0.12] bg-white/[0.06] text-white/65 hover:text-white'
-                      }`}
-                    >
-                      <Play className="h-3 w-3" />
-                      <span>
-                        {isJa
-                          ? `自動再生: ${autoplayNext ? 'ON' : 'OFF'}`
-                          : `Autoplay: ${autoplayNext ? 'ON' : 'OFF'}`}
-                      </span>
-                    </button>
-                  </div>
-
-                  {videoDetail?.description && (
-                    <div className="mt-3">
-                      <p
-                        className={`whitespace-pre-wrap text-xs leading-relaxed text-white/80 ${
-                          descExpanded ? '' : 'line-clamp-3'
+                      <button
+                        type="button"
+                        onClick={handleToggleAutoplay}
+                        aria-pressed={autoplayNext}
+                        className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur-md transition-colors ${
+                          autoplayNext
+                            ? 'border border-white/25 bg-white/20 text-white'
+                            : 'border border-white/[0.12] bg-white/[0.06] text-white/65 hover:text-white'
                         }`}
                       >
-                        {videoDetail.description}
-                      </p>
-                      {videoDetail.description.length > 180 && (
-                        <button
-                          type="button"
-                          onClick={() => setDescExpanded((prev) => !prev)}
-                          className="mt-2 cursor-pointer text-xs font-medium text-white/80 hover:text-white hover:underline"
-                        >
-                          {descExpanded
-                            ? isJa
-                              ? '折りたたむ'
-                              : 'Show less'
-                            : isJa
-                              ? 'もっと見る'
-                              : 'Show more'}
-                        </button>
-                      )}
+                        <Play className="h-3 w-3" />
+                        <span>
+                          {isJa
+                            ? `自動再生: ${autoplayNext ? 'ON' : 'OFF'}`
+                            : `Autoplay: ${autoplayNext ? 'ON' : 'OFF'}`}
+                        </span>
+                      </button>
                     </div>
-                  )}
-                </div>
+
+                    {videoDetail?.description && (
+                      <div className="mt-3">
+                        <p
+                          className={`whitespace-pre-wrap text-xs leading-relaxed text-white/80 ${
+                            descExpanded ? '' : 'line-clamp-3'
+                          }`}
+                        >
+                          {videoDetail.description}
+                        </p>
+                        {videoDetail.description.length > 180 && (
+                          <button
+                            type="button"
+                            onClick={() => setDescExpanded((prev) => !prev)}
+                            className="mt-2 cursor-pointer text-xs font-medium text-white/80 hover:text-white hover:underline"
+                          >
+                            {descExpanded
+                              ? isJa
+                                ? '折りたたむ'
+                                : 'Show less'
+                              : isJa
+                                ? 'もっと見る'
+                                : 'Show more'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Sidebar: Playlist Queue / Related / Same Channel / Recently Watched */}
@@ -2362,14 +2190,24 @@ export function YouTubeViewport({
 
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                    <h2
+                      className={
+                        isYtTheme
+                          ? 'text-base font-bold text-[#f1f1f1]'
+                          : 'text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
+                      }
+                    >
                       {isJa ? '関連動画' : 'Related Videos'}
                     </h2>
                     {nextAutoplayUrl && (
                       <button
                         type="button"
                         onClick={() => onNavigate(nextAutoplayUrl)}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/[0.14] bg-black/30 px-2.5 py-0.5 text-[11px] text-white/80 hover:bg-black/45 hover:text-white"
+                        className={
+                          isYtTheme
+                            ? 'inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#272727] px-3 py-1 text-[11px] font-medium text-[#f1f1f1] transition-colors hover:bg-[#3f3f3f]'
+                            : 'inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/[0.14] bg-black/30 px-2.5 py-0.5 text-[11px] text-white/80 hover:bg-black/45 hover:text-white'
+                        }
                       >
                         <span>{isJa ? '次を再生' : 'Next'}</span>
                         <ChevronRight className="h-3 w-3" />
@@ -2380,11 +2218,36 @@ export function YouTubeViewport({
                   {relatedLoading && (
                     <div className="space-y-2.5">
                       {Array.from({ length: 4 }).map((_, i) => (
-                        <div key={i} className={`flex animate-pulse gap-2.5 rounded-xl p-2 ${GLASS_CARD}`}>
-                          <div className="h-16 w-28 shrink-0 rounded-lg bg-white/10" />
+                        <div
+                          key={i}
+                          className={
+                            isYtTheme
+                              ? 'flex animate-pulse gap-2 rounded-lg'
+                              : `flex animate-pulse gap-2.5 rounded-xl p-2 ${GLASS_CARD}`
+                          }
+                        >
+                          <div
+                            className={
+                              isYtTheme
+                                ? 'h-[94px] w-[168px] shrink-0 rounded-lg bg-[#272727]'
+                                : 'h-16 w-28 shrink-0 rounded-lg bg-white/10'
+                            }
+                          />
                           <div className="flex-1 space-y-2 py-1">
-                            <div className="h-3 w-4/5 rounded bg-white/10" />
-                            <div className="h-2.5 w-1/2 rounded bg-white/10" />
+                            <div
+                              className={
+                                isYtTheme
+                                  ? 'h-3 w-4/5 rounded bg-[#272727]'
+                                  : 'h-3 w-4/5 rounded bg-white/10'
+                              }
+                            />
+                            <div
+                              className={
+                                isYtTheme
+                                  ? 'h-2.5 w-1/2 rounded bg-[#272727]'
+                                  : 'h-2.5 w-1/2 rounded bg-white/10'
+                              }
+                            />
                           </div>
                         </div>
                       ))}
@@ -2435,7 +2298,7 @@ export function YouTubeViewport({
                             description: null,
                             thumbnail: buildYouTubeThumbnailUrl(item.videoId),
                             channelId: null,
-                            channelName: item.isShort ? 'Shorts' : 'SyrtisPlayer',
+                            channelName: item.isShort ? 'Shorts' : 'SyrTube',
                             channelThumbnail: null,
                             viewCount: null,
                             publishedAt: null,
@@ -2457,22 +2320,24 @@ export function YouTubeViewport({
             <div className="flex flex-col items-center gap-4 py-2">
               {parsed.videoId ? (
                 <>
-                  <YouTubePlayerPanel
+                  <YtDlpVideoPlayer
                     videoId={parsed.videoId}
                     isShort
                     isJa={isJa}
                     reloadKey={reloadKey}
-                    engine={playerEngine}
-                    ytdlpAvailable={ytdlpAvailable}
-                    onEngineChange={handleEngineChange}
+                    theme={syrTubeTheme}
                     onMetaHint={handlePlayerMetaHint}
                     onBack={handleBackAction}
                     onSwitchMode={() => onNavigate(buildYouTubeWatchUrl(parsed.videoId!))}
                     switchModeLabel={isJa ? '通常再生' : 'Watch'}
                   />
-                  <div className={`w-full max-w-[380px] rounded-2xl p-3.5 text-center ${GLASS_CARD}`}>
+                  <div
+                    className={`w-full max-w-[380px] rounded-2xl p-3.5 text-center ${
+                      isYtTheme ? 'bg-[#181818]' : GLASS_CARD
+                    }`}
+                  >
                     <h1 className="text-sm font-semibold text-white">
-                      {videoDetail?.title || `SyrtisPlayer Shorts (${parsed.videoId})`}
+                      {videoDetail?.title || `SyrTube Shorts (${parsed.videoId})`}
                     </h1>
                     {videoDetail?.channelId ? (
                       <button
@@ -2520,17 +2385,23 @@ export function YouTubeViewport({
               ) : (
                 <div className="w-full space-y-4">
                   <div className="flex items-baseline justify-between gap-3">
-                    <h1 className="text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                    <h1
+                      className={
+                        isYtTheme
+                          ? 'text-lg font-bold text-[#f1f1f1]'
+                          : 'text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
+                      }
+                    >
                       {isJa ? '最近視聴した動画' : 'Recently Watched'}
                     </h1>
-                    <span className="text-xs text-white/55 [text-shadow:0_1px_6px_rgba(0,0,0,0.75)]">
+                    <span className="text-xs text-white/55">
                       {isJa
                         ? '上のバーから Shorts URL・動画ID を入力'
                         : 'Paste a Shorts URL or video ID above'}
                     </span>
                   </div>
                   {recentYouTubeVideos.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                       {[
                         ...recentYouTubeVideos.filter((v) => v.isShort),
                         ...recentYouTubeVideos.filter((v) => !v.isShort),
@@ -2543,7 +2414,7 @@ export function YouTubeViewport({
                             description: null,
                             thumbnail: buildYouTubeThumbnailUrl(item.videoId),
                             channelId: null,
-                            channelName: item.isShort ? 'SyrtisPlayer Shorts' : 'SyrtisPlayer',
+                            channelName: item.isShort ? 'SyrTube Shorts' : 'SyrTube',
                             channelThumbnail: null,
                             viewCount: null,
                             publishedAt: null,
@@ -2554,15 +2425,20 @@ export function YouTubeViewport({
                           }}
                           isJa={isJa}
                           onNavigate={onNavigate}
+                          theme={syrTubeTheme}
                         />
                       ))}
                     </div>
                   ) : (
-                    <div className={`w-full rounded-2xl px-5 py-10 text-center ${GLASS_CARD}`}>
+                    <div
+                      className={`w-full rounded-2xl px-5 py-10 text-center ${
+                        isYtTheme ? 'bg-[#181818]' : GLASS_CARD
+                      }`}
+                    >
                       <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-white/10 backdrop-blur-md">
-                        <Film className="h-5 w-5 text-white" />
+                        <Film className={`h-5 w-5 ${isYtTheme ? 'text-[#ff0000]' : 'text-white'}`} />
                       </div>
-                      <p className="text-sm font-medium text-white/85">SyrtisPlayer Shorts</p>
+                      <p className="text-sm font-medium text-white/85">SyrTube Shorts</p>
                       <p className="mt-1.5 text-xs text-white/60">
                         {isJa
                           ? '上のバーから Shorts の URL または動画ID を入力して再生してください。'
@@ -2580,17 +2456,23 @@ export function YouTubeViewport({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5">
-                  <h1 className="text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                  <h1
+                    className={
+                      isYtTheme
+                        ? 'text-lg font-bold tracking-tight text-[#f1f1f1]'
+                        : 'text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
+                    }
+                  >
                     {parsed.query
                       ? isJa
                         ? `「${parsed.query}」の検索結果`
                         : `Search results for "${parsed.query}"`
                       : isJa
-                        ? 'SyrtisPlayer 検索'
-                        : 'SyrtisPlayer Search'}
+                        ? 'SyrTube 検索'
+                        : 'SyrTube Search'}
                   </h1>
                   {parsed.query && searchEstimated !== null && searchEstimated > 0 && (
-                    <p className="text-[11px] text-white/55">
+                    <p className={`text-[11px] tabular-nums ${isYtTheme ? 'text-[#aaaaaa]' : 'text-white/55'}`}>
                       {isJa
                         ? `約 ${searchEstimated.toLocaleString('ja-JP')} 件`
                         : `About ${searchEstimated.toLocaleString('en-US')} results`}
@@ -2600,7 +2482,11 @@ export function YouTubeViewport({
               </div>
 
               {/* Filter controls */}
-              <div className={`flex flex-wrap items-center gap-2 rounded-2xl p-3 ${GLASS_CARD}`}>
+              <div
+                className={`flex flex-wrap items-center gap-2 ${
+                  isYtTheme ? 'border-b border-[#272727] pb-3' : `rounded-2xl p-3 ${GLASS_CARD}`
+                }`}
+              >
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
                     [
@@ -2615,11 +2501,19 @@ export function YouTubeViewport({
                       key={val}
                       type="button"
                       onClick={() => setTypeFilter(val)}
-                      className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                        typeFilter === val
-                          ? 'border border-white/25 bg-white/20 text-white'
-                          : 'border border-white/[0.10] bg-white/[0.04] text-white/75 hover:bg-white/[0.12] hover:text-white'
-                      }`}
+                      className={
+                        isYtTheme
+                          ? `cursor-pointer rounded-lg px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition-colors ${
+                              typeFilter === val
+                                ? 'bg-[#f1f1f1] text-[#0f0f0f]'
+                                : 'bg-[#272727] text-[#f1f1f1] hover:bg-[#3f3f3f]'
+                            }`
+                          : `cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                              typeFilter === val
+                                ? 'border border-white/25 bg-white/20 text-white'
+                                : 'border border-white/[0.10] bg-white/[0.04] text-white/75 hover:bg-white/[0.12] hover:text-white'
+                            }`
+                      }
                     >
                       {label}
                     </button>
@@ -2631,21 +2525,25 @@ export function YouTubeViewport({
                     value={uploadDateFilter}
                     onChange={(e) => setUploadDateFilter(e.target.value as YouTubeUploadDateFilter)}
                     aria-label={isJa ? '投稿日' : 'Upload date'}
-                    className="h-8 cursor-pointer rounded-lg border border-white/[0.14] bg-black/45 px-2.5 text-xs text-white focus:border-white/45 focus:outline-none"
+                    className={
+                      isYtTheme
+                        ? 'h-8 cursor-pointer rounded-lg border border-transparent bg-[#272727] px-2.5 text-xs font-medium text-[#f1f1f1] transition-colors hover:bg-[#3f3f3f] focus:border-[#3ea6ff] focus:outline-none'
+                        : 'h-8 cursor-pointer rounded-lg border border-white/[0.14] bg-black/45 px-2.5 text-xs text-white focus:border-white/45 focus:outline-none'
+                    }
                   >
-                    <option value="all" className="bg-neutral-900">
+                    <option value="all" className="bg-[#212121]">
                       {isJa ? '投稿日: 指定なし' : 'Date: Anytime'}
                     </option>
-                    <option value="today" className="bg-neutral-900">
+                    <option value="today" className="bg-[#212121]">
                       {isJa ? '今日' : 'Today'}
                     </option>
-                    <option value="week" className="bg-neutral-900">
+                    <option value="week" className="bg-[#212121]">
                       {isJa ? '今週' : 'This week'}
                     </option>
-                    <option value="month" className="bg-neutral-900">
+                    <option value="month" className="bg-[#212121]">
                       {isJa ? '今月' : 'This month'}
                     </option>
-                    <option value="year" className="bg-neutral-900">
+                    <option value="year" className="bg-[#212121]">
                       {isJa ? '今年' : 'This year'}
                     </option>
                   </select>
@@ -2654,18 +2552,22 @@ export function YouTubeViewport({
                     value={durationFilter}
                     onChange={(e) => setDurationFilter(e.target.value as YouTubeDurationFilter)}
                     aria-label={isJa ? '動画時間' : 'Duration'}
-                    className="h-8 cursor-pointer rounded-lg border border-white/[0.14] bg-black/45 px-2.5 text-xs text-white focus:border-white/45 focus:outline-none"
+                    className={
+                      isYtTheme
+                        ? 'h-8 cursor-pointer rounded-lg border border-transparent bg-[#272727] px-2.5 text-xs font-medium text-[#f1f1f1] transition-colors hover:bg-[#3f3f3f] focus:border-[#3ea6ff] focus:outline-none'
+                        : 'h-8 cursor-pointer rounded-lg border border-white/[0.14] bg-black/45 px-2.5 text-xs text-white focus:border-white/45 focus:outline-none'
+                    }
                   >
-                    <option value="all" className="bg-neutral-900">
+                    <option value="all" className="bg-[#212121]">
                       {isJa ? '時間: 指定なし' : 'Duration: Any'}
                     </option>
-                    <option value="under_three_mins" className="bg-neutral-900">
+                    <option value="under_three_mins" className="bg-[#212121]">
                       {isJa ? '3分未満' : 'Under 3 min'}
                     </option>
-                    <option value="three_to_twenty_mins" className="bg-neutral-900">
+                    <option value="three_to_twenty_mins" className="bg-[#212121]">
                       {isJa ? '3〜20分' : '3–20 min'}
                     </option>
-                    <option value="over_twenty_mins" className="bg-neutral-900">
+                    <option value="over_twenty_mins" className="bg-[#212121]">
                       {isJa ? '20分以上' : 'Over 20 min'}
                     </option>
                   </select>
@@ -2674,15 +2576,19 @@ export function YouTubeViewport({
                     value={sortFilter}
                     onChange={(e) => setSortFilter(e.target.value as YouTubeSortFilter)}
                     aria-label={isJa ? '並び替え' : 'Sort'}
-                    className="h-8 cursor-pointer rounded-lg border border-white/[0.14] bg-black/45 px-2.5 text-xs text-white focus:border-white/45 focus:outline-none"
+                    className={
+                      isYtTheme
+                        ? 'h-8 cursor-pointer rounded-lg border border-transparent bg-[#272727] px-2.5 text-xs font-medium text-[#f1f1f1] transition-colors hover:bg-[#3f3f3f] focus:border-[#3ea6ff] focus:outline-none'
+                        : 'h-8 cursor-pointer rounded-lg border border-white/[0.14] bg-black/45 px-2.5 text-xs text-white focus:border-white/45 focus:outline-none'
+                    }
                   >
-                    <option value="relevance" className="bg-neutral-900">
+                    <option value="relevance" className="bg-[#212121]">
                       {isJa ? '関連度順' : 'Relevance'}
                     </option>
-                    <option value="popularity" className="bg-neutral-900">
+                    <option value="popularity" className="bg-[#212121]">
                       {isJa ? '人気順' : 'Popularity'}
                     </option>
-                    <option value="newest" className="bg-neutral-900">
+                    <option value="newest" className="bg-[#212121]">
                       {isJa ? '新しい順（直近1か月）' : 'Newest (past month)'}
                     </option>
                   </select>
@@ -2691,13 +2597,25 @@ export function YouTubeViewport({
 
               {!parsed.query && (
                 <div className="space-y-4">
-                  <div className={`rounded-2xl px-5 py-8 text-center ${GLASS_CARD}`}>
-                    <p className="text-sm font-medium text-white/85">
+                  <div
+                    className={`rounded-2xl px-5 py-8 text-center ${
+                      isYtTheme ? 'bg-[#181818]' : GLASS_CARD
+                    }`}
+                  >
+                    <p
+                      className={`text-sm font-medium ${
+                        isYtTheme ? 'text-[#f1f1f1]' : 'text-white/85'
+                      }`}
+                    >
                       {isJa
                         ? '上の検索バーにキーワードを入力してください'
                         : 'Enter a keyword in the search bar above'}
                     </p>
-                    <p className="mt-1.5 text-xs text-white/60">
+                    <p
+                      className={`mt-1.5 text-xs ${
+                        isYtTheme ? 'text-[#aaaaaa]' : 'text-white/60'
+                      }`}
+                    >
                       {isJa
                         ? 'APIキー不要で動画・チャンネル・プレイリストを検索できます。'
                         : 'Search videos, channels, and playlists without an API key.'}
@@ -2707,14 +2625,22 @@ export function YouTubeViewport({
                   {searchHistory.length > 0 && (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-white/75">
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                            isYtTheme ? 'text-[#f1f1f1]' : 'text-white/75'
+                          }`}
+                        >
                           <Clock className="h-3.5 w-3.5" />
                           {isJa ? '検索履歴' : 'Search History'}
                         </span>
                         <button
                           type="button"
                           onClick={handleClearSearchHistory}
-                          className="cursor-pointer text-[11px] text-white/55 hover:text-white"
+                          className={
+                            isYtTheme
+                              ? 'cursor-pointer text-[11px] text-[#aaaaaa] hover:text-[#f1f1f1]'
+                              : 'cursor-pointer text-[11px] text-white/55 hover:text-white'
+                          }
                         >
                           {isJa ? 'すべて削除' : 'Clear all'}
                         </button>
@@ -2725,7 +2651,11 @@ export function YouTubeViewport({
                             key={q}
                             type="button"
                             onClick={() => executeSearch(q)}
-                            className="cursor-pointer rounded-full border border-white/[0.14] bg-black/30 px-3 py-1 text-xs text-white/85 backdrop-blur-md hover:bg-black/45 hover:text-white"
+                            className={
+                              isYtTheme
+                                ? 'cursor-pointer rounded-lg bg-[#272727] px-3 py-1.5 text-xs font-medium text-[#f1f1f1] transition-colors hover:bg-[#3f3f3f]'
+                                : 'cursor-pointer rounded-full border border-white/[0.14] bg-black/30 px-3 py-1 text-xs text-white/85 backdrop-blur-md hover:bg-black/45 hover:text-white'
+                            }
                           >
                             {q}
                           </button>
@@ -2736,10 +2666,10 @@ export function YouTubeViewport({
                 </div>
               )}
 
-              {parsed.query && searchLoading && <VideoSkeletonGrid count={8} />}
+              {parsed.query && searchLoading && <VideoSkeletonGrid count={8} theme={syrTubeTheme} />}
 
               {parsed.query && !searchLoading && searchConfigured === false && (
-                <div className={`space-y-3 rounded-2xl p-5 ${GLASS_CARD}`}>
+                <div className={`space-y-3 rounded-2xl p-5 ${isYtTheme ? 'bg-[#181818]' : GLASS_CARD}`}>
                   <div className="flex items-start gap-2.5">
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-200" />
                     <div className="space-y-1 text-xs leading-relaxed text-white/80">
@@ -2773,7 +2703,7 @@ export function YouTubeViewport({
                 searchPlaylists.length === 0 &&
                 searchItems.length === 0 &&
                 !searchError && (
-                  <p className={`rounded-2xl p-6 text-center text-sm text-white/65 ${GLASS_CARD}`}>
+                  <p className={`rounded-2xl p-6 text-center text-sm ${isYtTheme ? 'bg-[#181818] text-[#aaaaaa]' : `${GLASS_CARD} text-white/65`}`}>
                     {isJa ? '一致する結果が見つかりませんでした。' : 'No matching results found.'}
                   </p>
                 )}
@@ -2782,7 +2712,7 @@ export function YouTubeViewport({
                 <div className="space-y-6">
                   {searchChannels.length > 0 && (
                     <section className="space-y-2.5">
-                      <h2 className="text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                      <h2 className={isYtTheme ? 'text-base font-bold text-[#f1f1f1]' : 'text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'}>
                         {isJa ? 'チャンネル' : 'Channels'}
                       </h2>
                       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -2792,6 +2722,7 @@ export function YouTubeViewport({
                             channel={ch}
                             isJa={isJa}
                             onNavigate={onNavigate}
+                            theme={syrTubeTheme}
                           />
                         ))}
                       </div>
@@ -2800,16 +2731,17 @@ export function YouTubeViewport({
 
                   {searchPlaylists.length > 0 && (
                     <section className="space-y-2.5">
-                      <h2 className="text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                      <h2 className={isYtTheme ? 'text-base font-bold text-[#f1f1f1]' : 'text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'}>
                         {isJa ? 'プレイリスト' : 'Playlists'}
                       </h2>
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                      <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                         {searchPlaylists.map((pl) => (
                           <SyrtisPlaylistCard
                             key={pl.playlistId}
                             playlist={pl}
                             isJa={isJa}
                             onNavigate={onNavigate}
+                            theme={syrTubeTheme}
                           />
                         ))}
                       </div>
@@ -2819,11 +2751,11 @@ export function YouTubeViewport({
                   {searchVideos.length > 0 && (
                     <section className="space-y-2.5">
                       {(searchChannels.length > 0 || searchPlaylists.length > 0) && (
-                        <h2 className="text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+                        <h2 className={isYtTheme ? 'text-base font-bold text-[#f1f1f1]' : 'text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'}>
                           {isJa ? '動画' : 'Videos'}
                         </h2>
                       )}
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                      <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                         {searchVideos.map((v) => (
                           <SyrtisVideoCard
                             key={v.videoId}
@@ -2831,6 +2763,7 @@ export function YouTubeViewport({
                             isJa={isJa}
                             onNavigate={onNavigate}
                             showDescription
+                            theme={syrTubeTheme}
                           />
                         ))}
                       </div>
@@ -2838,7 +2771,7 @@ export function YouTubeViewport({
                   )}
 
                   {searchVideos.length === 0 && searchItems.length > 0 && (
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                       {searchItems.map(renderFallbackSummaryCard)}
                     </div>
                   )}
@@ -2849,7 +2782,11 @@ export function YouTubeViewport({
                         type="button"
                         disabled={!prevPageToken}
                         onClick={() => prevPageToken && setActivePageToken(prevPageToken)}
-                        className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/[0.14] bg-black/35 px-4 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-40"
+                        className={
+                          isYtTheme
+                            ? 'inline-flex h-9 cursor-pointer items-center gap-1 rounded-full bg-[#272727] px-4 text-xs font-medium text-[#f1f1f1] hover:bg-[#3f3f3f] disabled:cursor-not-allowed disabled:opacity-40'
+                            : 'inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/[0.14] bg-black/35 px-4 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-40'
+                        }
                       >
                         <ChevronLeft className="h-4 w-4" />
                         <span>{isJa ? '前へ' : 'Previous'}</span>
@@ -2858,7 +2795,11 @@ export function YouTubeViewport({
                         type="button"
                         disabled={!nextPageToken}
                         onClick={() => nextPageToken && setActivePageToken(nextPageToken)}
-                        className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/[0.14] bg-black/35 px-4 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-40"
+                        className={
+                          isYtTheme
+                            ? 'inline-flex h-9 cursor-pointer items-center gap-1 rounded-full bg-[#272727] px-4 text-xs font-medium text-[#f1f1f1] hover:bg-[#3f3f3f] disabled:cursor-not-allowed disabled:opacity-40'
+                            : 'inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/[0.14] bg-black/35 px-4 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-40'
+                        }
                       >
                         <span>{isJa ? '次へ' : 'Next'}</span>
                         <ChevronRight className="h-4 w-4" />
@@ -2872,7 +2813,11 @@ export function YouTubeViewport({
                         type="button"
                         disabled={searchLoadingMore}
                         onClick={() => setSearchPage((p) => p + 1)}
-                        className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-white/[0.16] bg-black/35 px-5 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-50"
+                        className={
+                          isYtTheme
+                            ? 'inline-flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[#272727] px-5 text-xs font-medium text-[#f1f1f1] hover:bg-[#3f3f3f] disabled:cursor-not-allowed disabled:opacity-50'
+                            : 'inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-white/[0.16] bg-black/35 px-5 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-50'
+                        }
                       >
                         {searchLoadingMore && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
                         <span>{isJa ? 'さらに読み込む' : 'Load more'}</span>
@@ -2884,6 +2829,7 @@ export function YouTubeViewport({
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

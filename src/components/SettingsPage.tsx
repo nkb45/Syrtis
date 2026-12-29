@@ -1,4 +1,4 @@
-import { ArrowUpRight, RotateCcw, ShieldAlert } from 'lucide-react';
+import { ArrowUpRight, Check, Play, RotateCcw, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   bindingFromKeyboardEvent,
@@ -10,6 +10,7 @@ import {
   type PanicKeyConfig,
   savePanicConfig,
 } from '../core/panicKey';
+import { type SyrTubeTheme, useSyrTubeTheme } from '../core/syrTubeTheme';
 import { type UiLang, useUiLang } from '../core/uiLang';
 import {
   HOME_WALLPAPERS,
@@ -23,7 +24,12 @@ const COPY = {
   en: {
     subtitle: 'Settings',
     description:
-      'Configure your Panic Key shortcut and emergency action. Changes are saved automatically in this browser.',
+      'Customize your SyrTube appearance and Panic Key shortcut. Changes are saved automatically in this browser.',
+    themeSectionTitle: 'SyrTube theme',
+    themeSyrtisName: 'Syrtis',
+    themeSyrtisDesc: 'Frosted glass over wallpaper',
+    themeYouTubeName: 'YouTube',
+    themeYouTubeDesc: 'Classic dark video layout',
     panicTitle: 'Panic key',
     shortcutLabel: 'Shortcut',
     pressKey: 'Press any key...',
@@ -42,7 +48,12 @@ const COPY = {
   ja: {
     subtitle: '設定',
     description:
-      'パニックキーのショートカットと発動時の動作を設定できます。変更はこのブラウザに自動保存されます。',
+      'SyrTube のテーマやパニックキーのショートカットを設定できます。変更はこのブラウザに自動保存されます。',
+    themeSectionTitle: 'SyrTube テーマ',
+    themeSyrtisName: 'Syrtis',
+    themeSyrtisDesc: '壁紙が透けるすりガラス調',
+    themeYouTubeName: 'YouTube',
+    themeYouTubeDesc: 'YouTube風のダークUI',
     panicTitle: 'パニックキー',
     shortcutLabel: 'ショートカットキー',
     pressKey: 'キーを押してください...',
@@ -62,6 +73,7 @@ const COPY = {
 
 export function SettingsPage() {
   const [lang, setLang] = useUiLang();
+  const [syrTubeTheme, setSyrTubeTheme] = useSyrTubeTheme();
   const isJa = lang === 'ja';
   const t = COPY[lang];
 
@@ -117,6 +129,14 @@ export function SettingsPage() {
     [setLang]
   );
 
+  const handleSyrTubeThemeChange = useCallback(
+    (next: SyrTubeTheme) => {
+      setSyrTubeTheme(next);
+      flashSaved();
+    },
+    [flashSaved, setSyrTubeTheme]
+  );
+
   const commitRedirectUrl = useCallback(() => {
     const check = normalizePanicRedirectUrl(urlDraft);
     if (check.ok) {
@@ -166,7 +186,7 @@ export function SettingsPage() {
         className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_center,rgba(8,10,14,0.45)_0%,rgba(6,8,12,0.82)_100%)]"
       />
 
-      <main className="relative z-10 w-full max-w-[410px] overflow-hidden rounded-2xl border border-white/[0.16] bg-neutral-950/76 shadow-[0_28px_84px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl backdrop-saturate-150">
+      <main className="relative z-10 w-full max-w-[460px] overflow-hidden rounded-2xl border border-white/[0.16] bg-neutral-950/76 shadow-[0_28px_84px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl backdrop-saturate-150">
         <div className="flex items-start justify-between gap-3 border-b border-white/12 px-5 pt-5 pb-4">
           <div className="min-w-0">
             <div className="w-[138px]" aria-label="Syrtis">
@@ -210,8 +230,140 @@ export function SettingsPage() {
           </div>
         </div>
 
-        <div className="px-5 py-4.5">
-          <p className="mb-4 text-[11.5px] leading-relaxed text-white/70">{t.description}</p>
+        <div className="space-y-3.5 px-5 py-4.5">
+          <p className="text-[11.5px] leading-relaxed text-white/70">{t.description}</p>
+
+          <section className="space-y-3 rounded-xl border border-white/10 bg-black/24 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-white/80">
+                <Play className="h-3.5 w-3.5 text-white/75" aria-hidden="true" />
+                <span>{t.themeSectionTitle}</span>
+              </div>
+              <span className="text-[10.5px] text-white/50">
+                {syrTubeTheme === 'youtube' ? t.themeYouTubeName : t.themeSyrtisName}
+              </span>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label={t.themeSectionTitle}
+              className="grid grid-cols-2 gap-2.5"
+            >
+              {(
+                [
+                  {
+                    id: 'syrtis' as const,
+                    name: t.themeSyrtisName,
+                    desc: t.themeSyrtisDesc,
+                  },
+                  {
+                    id: 'youtube' as const,
+                    name: t.themeYouTubeName,
+                    desc: t.themeYouTubeDesc,
+                  },
+                ]
+              ).map((option) => {
+                const active = syrTubeTheme === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => handleSyrTubeThemeChange(option.id)}
+                    className={`group flex cursor-pointer flex-col overflow-hidden rounded-xl border text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/75 ${
+                      active
+                        ? 'border-white/40 bg-white/[0.12]'
+                        : 'border-white/[0.10] bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    {option.id === 'syrtis' ? (
+                      <div
+                        aria-hidden="true"
+                        className="relative flex h-20 w-full flex-col overflow-hidden border-b border-white/[0.08] bg-[linear-gradient(135deg,#18202c_0%,#0f1117_55%,#1f1924_100%)] p-2"
+                      >
+                        <div className="mb-1.5 flex items-center gap-1.5 rounded-full border border-white/15 bg-black/35 px-1.5 py-0.5 backdrop-blur-sm">
+                          <span className="h-1.5 w-6 rounded-full bg-white/75" />
+                          <span className="h-1.5 flex-1 rounded-full bg-white/18" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-white/45" />
+                        </div>
+                        <div className="grid flex-1 grid-cols-3 gap-1">
+                          <div className="rounded border border-white/14 bg-black/35 p-1">
+                            <div className="h-5 rounded-[3px] bg-white/15" />
+                            <div className="mt-1 h-1 w-4/5 rounded-full bg-white/45" />
+                          </div>
+                          <div className="rounded border border-white/14 bg-black/35 p-1">
+                            <div className="h-5 rounded-[3px] bg-white/15" />
+                            <div className="mt-1 h-1 w-3/4 rounded-full bg-white/45" />
+                          </div>
+                          <div className="rounded border border-white/14 bg-black/35 p-1">
+                            <div className="h-5 rounded-[3px] bg-white/15" />
+                            <div className="mt-1 h-1 w-2/3 rounded-full bg-white/45" />
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        aria-hidden="true"
+                        className="relative flex h-20 w-full flex-col overflow-hidden border-b border-white/[0.08] bg-[#0f0f0f] p-2"
+                      >
+                        <div className="mb-1.5 flex items-center gap-1.5">
+                          <span className="flex h-2.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] bg-[#ff0000]">
+                            <span className="ml-px block h-0 w-0 border-y-[2.5px] border-l-[4px] border-y-transparent border-l-white" />
+                          </span>
+                          <span className="h-1.5 w-5 rounded-full bg-[#f1f1f1]" />
+                          <span className="mx-auto flex h-2.5 flex-1 items-center justify-end rounded-full border border-[#303030] bg-[#121212] pr-0.5">
+                            <span className="h-1.5 w-2.5 rounded-r-full bg-[#222222]" />
+                          </span>
+                        </div>
+                        <div className="flex flex-1 gap-1.5">
+                          <div className="flex w-4 shrink-0 flex-col gap-1 pt-0.5">
+                            <span className="h-1.5 rounded-sm bg-[#272727]" />
+                            <span className="h-1.5 rounded-sm bg-[#1f1f1f]" />
+                            <span className="h-1.5 rounded-sm bg-[#1f1f1f]" />
+                          </div>
+                          <div className="grid flex-1 grid-cols-2 gap-1.5">
+                            <div className="space-y-1">
+                              <div className="h-6 rounded-[4px] bg-[#272727]" />
+                              <div className="flex items-center gap-1">
+                                <span className="h-2 w-2 shrink-0 rounded-full bg-[#3f3f3f]" />
+                                <span className="h-1 flex-1 rounded-full bg-[#d4d4d4]" />
+                              </div>
+                            </div>
+                            <div className="space-y-1">
+                              <div className="h-6 rounded-[4px] bg-[#272727]" />
+                              <div className="flex items-center gap-1">
+                                <span className="h-2 w-2 shrink-0 rounded-full bg-[#3f3f3f]" />
+                                <span className="h-1 flex-1 rounded-full bg-[#d4d4d4]" />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-start justify-between gap-2 px-2.5 py-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-[11.5px] font-semibold text-white">
+                          {option.name}
+                        </p>
+                        <p className="truncate text-[10px] text-white/55">{option.desc}</p>
+                      </div>
+                      <span
+                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                          active
+                            ? 'border-white bg-white text-neutral-950'
+                            : 'border-white/25 bg-transparent text-transparent'
+                        }`}
+                      >
+                        <Check className="h-2.5 w-2.5" aria-hidden="true" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
 
           <section className="space-y-3.5 rounded-xl border border-white/10 bg-black/24 p-3.5">
             <div className="flex items-center justify-between gap-2">

@@ -219,7 +219,7 @@ export function parseYouTubeUrl(rawInput: string | null | undefined): ParsedYouT
     };
   }
 
-  // 2. music.youtube.com -> route directly to standard SyrtisPlayer views
+  // 2. music.youtube.com -> route directly to standard SyrTube views
   if (host === 'music.youtube.com') {
     const watchId = parsed.searchParams.get('v')?.trim() || '';
     if (parsed.pathname === '/watch' && isValidYouTubeVideoId(watchId)) {
@@ -427,25 +427,25 @@ export function extractYouTubeVideoId(rawInput: string | null | undefined): stri
 export function getYouTubeTabTitle(parsed: ParsedYouTubeUrl, isJa: boolean): string {
   switch (parsed.view) {
     case 'trending':
-      return isJa ? 'トレンド - SyrtisPlayer' : 'Trending - SyrtisPlayer';
+      return isJa ? 'トレンド - SyrTube' : 'Trending - SyrTube';
     case 'watch':
-      return parsed.videoId ? `SyrtisPlayer · ${parsed.videoId}` : 'SyrtisPlayer';
+      return parsed.videoId ? `SyrTube · ${parsed.videoId}` : 'SyrTube';
     case 'shorts':
-      return parsed.videoId ? `SyrtisPlayer Shorts · ${parsed.videoId}` : 'SyrtisPlayer Shorts';
+      return parsed.videoId ? `SyrTube Shorts · ${parsed.videoId}` : 'SyrTube Shorts';
     case 'channel':
-      return isJa ? 'チャンネル - SyrtisPlayer' : 'Channel - SyrtisPlayer';
+      return isJa ? 'チャンネル - SyrTube' : 'Channel - SyrTube';
     case 'playlist':
-      return isJa ? 'プレイリスト - SyrtisPlayer' : 'Playlist - SyrtisPlayer';
+      return isJa ? 'プレイリスト - SyrTube' : 'Playlist - SyrTube';
     case 'library':
-      return isJa ? 'ライブラリ - SyrtisPlayer' : 'Library - SyrtisPlayer';
+      return isJa ? 'ライブラリ - SyrTube' : 'Library - SyrTube';
     case 'search':
       return parsed.query
-        ? `${parsed.query} - SyrtisPlayer`
+        ? `${parsed.query} - SyrTube`
         : isJa
-          ? 'SyrtisPlayer 検索'
-          : 'SyrtisPlayer Search';
+          ? 'SyrTube 検索'
+          : 'SyrTube Search';
     case 'home':
     default:
-      return 'SyrtisPlayer';
+      return 'SyrTube';
   }
 }

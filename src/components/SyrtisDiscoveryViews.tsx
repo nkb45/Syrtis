@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SyrTubeTheme } from '../core/syrTubeTheme';
 import {
   fetchYouTubeChannel,
   fetchYouTubeChannelPlaylists,
@@ -111,19 +112,39 @@ function getSourceLabel(
   }
 }
 
-export function VideoSkeletonGrid({ count = 8 }: { count?: number }) {
+export function VideoSkeletonGrid({
+  count = 8,
+  theme = 'syrtis',
+}: {
+  count?: number;
+  theme?: SyrTubeTheme;
+}) {
+  const isYt = theme === 'youtube';
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-      {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className={`animate-pulse overflow-hidden rounded-2xl ${GLASS_CARD}`}>
-          <div className="aspect-video w-full bg-white/10" />
-          <div className="space-y-2 p-3">
-            <div className="h-3.5 w-4/5 rounded bg-white/10" />
-            <div className="h-3 w-1/2 rounded bg-white/10" />
-            <div className="h-2.5 w-1/3 rounded bg-white/10" />
+    <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {Array.from({ length: count }).map((_, i) =>
+        isYt ? (
+          <div key={i} className="animate-pulse space-y-3">
+            <div className="aspect-video w-full rounded-xl bg-[#272727]" />
+            <div className="flex gap-3">
+              <div className="h-9 w-9 shrink-0 rounded-full bg-[#272727]" />
+              <div className="flex-1 space-y-2 pt-0.5">
+                <div className="h-3.5 w-[88%] rounded bg-[#272727]" />
+                <div className="h-3 w-3/5 rounded bg-[#272727]" />
+              </div>
+            </div>
           </div>
-        </div>
-      ))}
+        ) : (
+          <div key={i} className={`animate-pulse overflow-hidden rounded-2xl ${GLASS_CARD}`}>
+            <div className="aspect-video w-full bg-white/10" />
+            <div className="space-y-2 p-3">
+              <div className="h-3.5 w-4/5 rounded bg-white/10" />
+              <div className="h-3 w-1/2 rounded bg-white/10" />
+              <div className="h-2.5 w-1/3 rounded bg-white/10" />
+            </div>
+          </div>
+        )
+      )}
     </div>
   );
 }
@@ -135,6 +156,7 @@ interface SyrtisVideoCardProps {
   showDescription?: boolean;
   played?: boolean;
   playlistId?: string;
+  theme?: SyrTubeTheme;
 }
 
 export function SyrtisVideoCard({
@@ -144,7 +166,9 @@ export function SyrtisVideoCard({
   showDescription = false,
   played = false,
   playlistId,
+  theme = 'syrtis',
 }: SyrtisVideoCardProps) {
+  const isYt = theme === 'youtube';
   const duration = getDisplayDuration(video);
   const views = getDisplayViews(video, isJa);
   const published = getDisplayPublished(video.publishedAt);
@@ -152,6 +176,131 @@ export function SyrtisVideoCard({
     ? buildYouTubeShortsUrl(video.videoId)
     : buildYouTubeWatchUrl(video.videoId, undefined, playlistId);
   const thumb = video.thumbnail || buildYouTubeThumbnailUrl(video.videoId);
+
+  if (isYt) {
+    return (
+      <article className="group flex flex-col text-left">
+        <button
+          type="button"
+          onClick={() => onNavigate(targetUrl)}
+          className="relative aspect-video w-full cursor-pointer overflow-hidden rounded-xl bg-[#212121] text-left transition-all duration-200 group-hover:rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3ea6ff]"
+        >
+          {thumb && (
+            <img
+              src={thumb}
+              alt={video.title}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover"
+            />
+          )}
+          {video.isLive ? (
+            <span className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-[4px] bg-[#cc0000] px-1.5 py-0.5 text-[11px] font-medium tracking-wide text-white">
+              <Radio className="h-2.5 w-2.5" />
+              LIVE
+            </span>
+          ) : (
+            duration && (
+              <span className="absolute right-1.5 bottom-1.5 rounded-[4px] bg-black/80 px-1.5 py-0.5 text-[12px] leading-none font-medium text-white tabular-nums">
+                {duration}
+              </span>
+            )
+          )}
+          {video.isShort && (
+            <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-[4px] bg-black/75 px-1.5 py-0.5 text-[10.5px] font-medium text-white">
+              <Film className="h-2.5 w-2.5 text-[#ff0000]" />
+              Shorts
+            </span>
+          )}
+          {played && (
+            <span className="absolute top-1.5 right-1.5 rounded-[4px] bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-[#f1f1f1]">
+              {isJa ? '視聴済み' : 'Watched'}
+            </span>
+          )}
+        </button>
+
+        <div className="mt-3 flex items-start gap-3">
+          {video.channelId ? (
+            <button
+              type="button"
+              onClick={() => onNavigate(buildYouTubeChannelUrl(video.channelId!))}
+              aria-label={video.channelName || video.channelId}
+              className="mt-0.5 shrink-0 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#f1f1f1]"
+            >
+              {video.channelThumbnail ? (
+                <img
+                  src={video.channelThumbnail}
+                  alt=""
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                  className="h-9 w-9 rounded-full bg-[#272727] object-cover"
+                />
+              ) : (
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#272727] text-xs font-semibold text-[#f1f1f1]">
+                  {(video.channelName || 'S')[0].toUpperCase()}
+                </span>
+              )}
+            </button>
+          ) : (
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#272727] text-xs font-semibold text-[#f1f1f1]">
+              {video.channelThumbnail ? (
+                <img
+                  src={video.channelThumbnail}
+                  alt=""
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                (video.channelName || 'S')[0].toUpperCase()
+              )}
+            </span>
+          )}
+
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => onNavigate(targetUrl)}
+              className="w-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#f1f1f1]"
+            >
+              <h3 className="line-clamp-2 text-[14px] leading-[1.35] font-semibold text-[#f1f1f1]">
+                {video.title}
+              </h3>
+            </button>
+
+            <div className="mt-1 space-y-0.5 text-[12px] leading-[1.35] text-[#aaaaaa]">
+              {video.channelName &&
+                (video.channelId ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(buildYouTubeChannelUrl(video.channelId!))}
+                    className="block max-w-full cursor-pointer truncate text-left transition-colors hover:text-[#f1f1f1]"
+                  >
+                    {video.channelName}
+                  </button>
+                ) : (
+                  <p className="truncate">{video.channelName}</p>
+                ))}
+
+              {(views || published) && (
+                <p className="flex flex-wrap items-center gap-x-1 tabular-nums">
+                  {views && <span>{views}</span>}
+                  {views && published && <span aria-hidden="true">·</span>}
+                  {published && <span>{published}</span>}
+                </p>
+              )}
+            </div>
+
+            {showDescription && video.description && (
+              <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[#aaaaaa]">
+                {video.description}
+              </p>
+            )}
+          </div>
+        </div>
+      </article>
+    );
+  }
 
   return (
     <article
@@ -254,11 +403,14 @@ export function SyrtisChannelCard({
   channel,
   isJa,
   onNavigate,
+  theme = 'syrtis',
 }: {
   channel: SyrtisChannel;
   isJa: boolean;
   onNavigate: (url: string) => void;
+  theme?: SyrTubeTheme;
 }) {
+  const isYt = theme === 'youtube';
   const subs =
     typeof channel.subscriberCount === 'number'
       ? formatSubscriberCount(channel.subscriberCount, isJa)
@@ -274,7 +426,11 @@ export function SyrtisChannelCard({
     <button
       type="button"
       onClick={() => onNavigate(buildYouTubeChannelUrl(channel.channelId))}
-      className={`flex w-full cursor-pointer items-center gap-3.5 rounded-2xl p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-white/25 hover:bg-black/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${GLASS_CARD}`}
+      className={
+        isYt
+          ? 'flex w-full cursor-pointer items-center gap-4 rounded-xl p-3 text-left transition-colors hover:bg-[#212121] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f1f1f1]'
+          : `flex w-full cursor-pointer items-center gap-3.5 rounded-2xl p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-white/25 hover:bg-black/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${GLASS_CARD}`
+      }
     >
       {channel.avatar ? (
         <img
@@ -282,17 +438,31 @@ export function SyrtisChannelCard({
           alt={channel.title}
           loading="lazy"
           referrerPolicy="no-referrer"
-          className="h-14 w-14 shrink-0 rounded-full border border-white/15 bg-white/10 object-cover"
+          className={
+            isYt
+              ? 'h-16 w-16 shrink-0 rounded-full bg-[#272727] object-cover sm:h-20 sm:w-20'
+              : 'h-14 w-14 shrink-0 rounded-full border border-white/15 bg-white/10 object-cover'
+          }
         />
       ) : (
-        <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-lg font-semibold text-white/85">
+        <span
+          className={
+            isYt
+              ? 'flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#272727] text-xl font-semibold text-[#f1f1f1] sm:h-20 sm:w-20'
+              : 'flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-lg font-semibold text-white/85'
+          }
+        >
           {(channel.title || 'C')[0].toUpperCase()}
         </span>
       )}
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-center gap-1.5">
-          <h3 className="truncate text-sm font-semibold text-white">{channel.title}</h3>
-          {channel.verified && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-white/75" />}
+          <h3 className={`truncate text-sm font-semibold ${isYt ? 'text-[#f1f1f1]' : 'text-white'}`}>
+            {channel.title}
+          </h3>
+          {channel.verified && (
+            <CheckCircle2 className={`h-3.5 w-3.5 shrink-0 ${isYt ? 'text-[#aaaaaa]' : 'text-white/75'}`} />
+          )}
         </div>
         {(subs || videosLabel) && (
           <p className="flex flex-wrap items-center gap-x-2 text-[11.5px] text-white/60">
@@ -313,12 +483,15 @@ export function SyrtisPlaylistCard({
   isJa,
   onNavigate,
   onRemove,
+  theme = 'syrtis',
 }: {
   playlist: SyrtisPlaylist;
   isJa: boolean;
   onNavigate: (url: string) => void;
   onRemove?: () => void;
+  theme?: SyrTubeTheme;
 }) {
+  const isYt = theme === 'youtube';
   const countLabel =
     typeof playlist.videoCount === 'number'
       ? isJa
@@ -328,12 +501,18 @@ export function SyrtisPlaylistCard({
 
   return (
     <article
-      className={`group flex flex-col overflow-hidden rounded-2xl text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-white/25 hover:bg-black/45 ${GLASS_CARD}`}
+      className={
+        isYt
+          ? 'group flex flex-col text-left'
+          : `group flex flex-col overflow-hidden rounded-2xl text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-white/25 hover:bg-black/45 ${GLASS_CARD}`
+      }
     >
       <button
         type="button"
         onClick={() => onNavigate(buildYouTubePlaylistUrl(playlist.playlistId))}
-        className="relative aspect-video w-full cursor-pointer overflow-hidden bg-black/60 text-left"
+        className={`relative aspect-video w-full cursor-pointer overflow-hidden text-left ${
+          isYt ? 'rounded-xl bg-[#212121]' : 'bg-black/60'
+        }`}
       >
         {playlist.thumbnail ? (
           <img
@@ -341,19 +520,25 @@ export function SyrtisPlaylistCard({
             alt={playlist.title}
             loading="lazy"
             referrerPolicy="no-referrer"
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
           />
         ) : (
-          <div className="flex h-full w-full items-center justify-center bg-white/[0.05]">
+          <div className={`flex h-full w-full items-center justify-center ${isYt ? 'bg-[#212121]' : 'bg-white/[0.05]'}`}>
             <ListVideo className="h-8 w-8 text-white/50" />
           </div>
         )}
-        <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md border border-white/20 bg-black/80 px-2 py-0.5 text-[10.5px] font-medium text-white backdrop-blur-sm">
+        <span
+          className={
+            isYt
+              ? 'absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-[4px] bg-black/80 px-1.5 py-0.5 text-[11.5px] font-medium text-white tabular-nums'
+              : 'absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md border border-white/20 bg-black/80 px-2 py-0.5 text-[10.5px] font-medium text-white backdrop-blur-sm'
+          }
+        >
           <ListVideo className="h-3 w-3" />
           {countLabel || (isJa ? 'プレイリスト' : 'Playlist')}
         </span>
       </button>
-      <div className="flex flex-1 flex-col gap-1 p-3">
+      <div className={`flex flex-1 flex-col gap-1 ${isYt ? 'pt-2.5' : 'p-3'}`}>
         <div className="flex items-start justify-between gap-2">
           <button
             type="button"
@@ -404,6 +589,7 @@ interface TrendingViewProps {
   onNavigate: (url: string) => void;
   onLoadingChange?: (loading: boolean) => void;
   onTitleUpdate?: (title: string) => void;
+  theme?: SyrTubeTheme;
 }
 
 export function TrendingView({
@@ -414,7 +600,9 @@ export function TrendingView({
   onNavigate,
   onLoadingChange,
   onTitleUpdate,
+  theme = 'syrtis',
 }: TrendingViewProps) {
+  const isYt = theme === 'youtube';
   const [category, setCategory] = useState('all');
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<SyrtisVideo[]>([]);
@@ -437,7 +625,7 @@ export function TrendingView({
   onTitleUpdateRef.current = onTitleUpdate;
 
   useEffect(() => {
-    onTitleUpdateRef.current?.(isJa ? 'トレンド - SyrtisPlayer' : 'Trending - SyrtisPlayer');
+    onTitleUpdateRef.current?.(isJa ? 'トレンド - SyrTube' : 'Trending - SyrTube');
   }, [isJa]);
 
   useEffect(() => {
@@ -517,8 +705,14 @@ export function TrendingView({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Flame className="h-5 w-5 text-white/90" />
-          <h1 className="text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+          <Flame className={`h-5 w-5 ${isYt ? 'text-[#f1f1f1]' : 'text-white/90'}`} />
+          <h1
+            className={
+              isYt
+                ? 'text-xl font-bold tracking-tight text-[#f1f1f1]'
+                : 'text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
+            }
+          >
             {isJa ? 'トレンド・人気動画' : 'Trending & Popular'}
           </h1>
         </div>
@@ -528,7 +722,11 @@ export function TrendingView({
             value={region}
             onChange={(e) => onRegionChange(e.target.value)}
             aria-label={isJa ? '地域' : 'Region'}
-            className="h-8 cursor-pointer rounded-lg border border-white/[0.16] bg-black/45 px-2.5 text-xs text-white backdrop-blur-md focus:border-white/45 focus:outline-none"
+            className={
+              isYt
+                ? 'h-8 cursor-pointer rounded-lg border border-[#303030] bg-[#212121] px-2.5 text-xs text-[#f1f1f1] focus:border-[#3ea6ff] focus:outline-none'
+                : 'h-8 cursor-pointer rounded-lg border border-white/[0.16] bg-black/45 px-2.5 text-xs text-white backdrop-blur-md focus:border-white/45 focus:outline-none'
+            }
           >
             {REGION_OPTIONS.map((opt) => (
               <option key={opt.code} value={opt.code} className="bg-neutral-900 text-white">
@@ -540,17 +738,23 @@ export function TrendingView({
       </div>
 
       {(source || timeLabel) && (
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-white/60 [text-shadow:0_1px_4px_rgba(0,0,0,0.75)]">
+        <div
+          className={`flex flex-wrap items-center gap-2 text-[11px] ${
+            isYt
+              ? 'text-[#aaaaaa]'
+              : 'text-white/60 [text-shadow:0_1px_4px_rgba(0,0,0,0.75)]'
+          }`}
+        >
           {source && <span>{getSourceLabel(source, upstreamSource, isJa)}</span>}
-          {source && timeLabel && <span aria-hidden="true">•</span>}
+          {source && timeLabel && <span aria-hidden="true">·</span>}
           {timeLabel && (
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1 tabular-nums">
               <Clock className="h-3 w-3" />
               {isJa ? `取得時刻 ${timeLabel}` : `Fetched ${timeLabel}`}
             </span>
           )}
           {stale && (
-            <span className="rounded-md border border-amber-300/30 bg-amber-950/40 px-1.5 py-0.5 text-[10px] text-amber-200">
+            <span className="text-[11px] text-amber-300">
               {isJa ? 'キャッシュ表示' : 'Stale cache'}
             </span>
           )}
@@ -558,33 +762,57 @@ export function TrendingView({
       )}
 
       {categories.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           {categories.map((cat) => (
             <button
               key={cat.id}
               type="button"
               onClick={() => setCategory(cat.id)}
-              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur-md transition-colors ${
-                category === cat.id
-                  ? 'border border-white/25 bg-white/20 text-white'
-                  : 'border border-white/[0.12] bg-black/30 text-white/75 hover:bg-black/45 hover:text-white'
-              }`}
+              className={
+                isYt
+                  ? `inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium whitespace-nowrap transition-colors ${
+                      category === cat.id
+                        ? 'bg-[#f1f1f1] text-[#0f0f0f]'
+                        : 'bg-[#272727] text-[#f1f1f1] hover:bg-[#3f3f3f]'
+                    }`
+                  : `inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium backdrop-blur-md transition-colors ${
+                      category === cat.id
+                        ? 'border border-white/25 bg-white/20 text-white'
+                        : 'border border-white/[0.12] bg-black/30 text-white/75 hover:bg-black/45 hover:text-white'
+                    }`
+              }
             >
               <span>{cat.label}</span>
-              <span className="text-[10.5px] text-white/50">{cat.count}</span>
+              <span
+                className={`text-[10.5px] tabular-nums ${
+                  isYt
+                    ? category === cat.id
+                      ? 'text-[#0f0f0f]/60'
+                      : 'text-[#aaaaaa]'
+                    : 'text-white/50'
+                }`}
+              >
+                {cat.count}
+              </span>
             </button>
           ))}
         </div>
       )}
 
-      {loading && <VideoSkeletonGrid count={8} />}
+      {loading && <VideoSkeletonGrid count={8} theme={theme} />}
 
       {!loading && error && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-red-400/30 bg-red-950/35 px-4 py-3 text-xs text-red-200 backdrop-blur-xl">
+        <div
+          className={`flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs ${
+            isYt
+              ? 'border-[#3f3f3f] bg-[#212121] text-red-300'
+              : 'border-red-400/30 bg-red-950/35 text-red-200 backdrop-blur-xl'
+          }`}
+        >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <div className="space-y-1">
             <p className="font-medium">{error}</p>
-            <p className="text-red-200/75">
+            <p className={isYt ? 'text-[#aaaaaa]' : 'text-red-200/75'}>
               {isJa
                 ? 'トレンド情報の取得に失敗したため、通常の検索結果による代替表示は行っていません。'
                 : 'Trending data could not be loaded; search results are not substituted.'}
@@ -594,7 +822,11 @@ export function TrendingView({
       )}
 
       {!loading && !error && items.length === 0 && (
-        <div className={`rounded-2xl px-5 py-10 text-center text-sm text-white/70 ${GLASS_CARD}`}>
+        <div
+          className={`rounded-2xl px-5 py-10 text-center text-sm ${
+            isYt ? 'bg-[#181818] text-[#aaaaaa]' : `${GLASS_CARD} text-white/70`
+          }`}
+        >
           {isJa
             ? 'この条件のトレンド動画はありません。'
             : 'No trending videos are available for this selection.'}
@@ -603,13 +835,14 @@ export function TrendingView({
 
       {!loading && items.length > 0 && (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {items.map((video) => (
               <SyrtisVideoCard
                 key={video.videoId}
                 video={video}
                 isJa={isJa}
                 onNavigate={onNavigate}
+                theme={theme}
               />
             ))}
           </div>
@@ -620,7 +853,11 @@ export function TrendingView({
                 type="button"
                 disabled={loadingMore}
                 onClick={() => setPage((p) => p + 1)}
-                className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-white/[0.16] bg-black/35 px-5 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-50"
+                className={
+                  isYt
+                    ? 'inline-flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[#272727] px-5 text-xs font-medium text-[#f1f1f1] hover:bg-[#3f3f3f] disabled:cursor-not-allowed disabled:opacity-50'
+                    : 'inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-white/[0.16] bg-black/35 px-5 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-50'
+                }
               >
                 {loadingMore && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
                 <span>{isJa ? 'さらに読み込む' : 'Load more'}</span>
@@ -641,6 +878,7 @@ interface ChannelViewProps {
   onNavigate: (url: string) => void;
   onLoadingChange?: (loading: boolean) => void;
   onTitleUpdate?: (title: string) => void;
+  theme?: SyrTubeTheme;
 }
 
 const CHANNEL_TABS: ReadonlyArray<{ id: YouTubeChannelTab; labelJa: string; labelEn: string }> = [
@@ -660,7 +898,9 @@ export function ChannelView({
   onNavigate,
   onLoadingChange,
   onTitleUpdate,
+  theme = 'syrtis',
 }: ChannelViewProps) {
+  const isYt = theme === 'youtube';
   const [channel, setChannel] = useState<SyrtisChannel | null>(null);
   const [channelLoading, setChannelLoading] = useState(true);
   const [channelError, setChannelError] = useState<string | null>(null);
@@ -711,7 +951,7 @@ export function ChannelView({
           );
         } else {
           setChannel(res.channel);
-          onTitleUpdateRef.current?.(`${res.channel.title} - SyrtisPlayer`);
+          onTitleUpdateRef.current?.(`${res.channel.title} - SyrTube`);
         }
         setChannelLoading(false);
         onLoadingChangeRef.current?.(false);
@@ -858,9 +1098,13 @@ export function ChannelView({
       )}
 
       {!channelLoading && channel && (
-        <div className={`overflow-hidden rounded-2xl ${GLASS_CARD}`}>
+        <div className={isYt ? 'overflow-hidden' : `overflow-hidden rounded-2xl ${GLASS_CARD}`}>
           {channel.banner && (
-            <div className="h-32 w-full overflow-hidden bg-black/50 sm:h-44">
+            <div
+              className={`h-32 w-full overflow-hidden sm:h-44 ${
+                isYt ? 'rounded-xl bg-[#212121]' : 'bg-black/50'
+              }`}
+            >
               <img
                 src={channel.banner}
                 alt=""
@@ -869,52 +1113,94 @@ export function ChannelView({
               />
             </div>
           )}
-          <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-5">
+          <div className={`flex flex-col gap-4 sm:flex-row sm:items-center ${isYt ? 'py-5' : 'p-4 sm:p-5'}`}>
             {channel.avatar ? (
               <img
                 src={channel.avatar}
                 alt={channel.title}
                 referrerPolicy="no-referrer"
-                className="h-16 w-16 shrink-0 rounded-full border border-white/20 bg-white/10 object-cover sm:h-20 sm:w-20"
+                className={
+                  isYt
+                    ? 'h-20 w-20 shrink-0 rounded-full bg-[#272727] object-cover sm:h-28 sm:w-28'
+                    : 'h-16 w-16 shrink-0 rounded-full border border-white/20 bg-white/10 object-cover sm:h-20 sm:w-20'
+                }
               />
             ) : (
-              <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-xl font-semibold text-white/90 sm:h-20 sm:w-20">
+              <span
+                className={
+                  isYt
+                    ? 'flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[#272727] text-2xl font-bold text-[#f1f1f1] sm:h-28 sm:w-28'
+                    : 'flex h-16 w-16 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-xl font-semibold text-white/90 sm:h-20 sm:w-20'
+                }
+              >
                 {(channel.title || 'C')[0].toUpperCase()}
               </span>
             )}
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-lg font-semibold text-white sm:text-xl">{channel.title}</h1>
+                <h1
+                  className={
+                    isYt
+                      ? 'text-2xl font-bold tracking-tight text-[#f1f1f1] sm:text-3xl'
+                      : 'text-lg font-semibold text-white sm:text-xl'
+                  }
+                >
+                  {channel.title}
+                </h1>
                 {channel.verified && (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-white/80" />
+                  <CheckCircle2 className={`h-4 w-4 shrink-0 ${isYt ? 'text-[#aaaaaa]' : 'text-white/80'}`} />
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/65">
+              <div
+                className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums ${
+                  isYt ? 'text-[#aaaaaa]' : 'text-white/65'
+                }`}
+              >
                 {subsText && <span>{subsText}</span>}
-                {videosText && <span>{videosText}</span>}
-                {viewsText && <span>{viewsText}</span>}
-                <span className="font-mono text-[10.5px] text-white/45">{channel.channelId}</span>
+                {videosText && <span>· {videosText}</span>}
+                {viewsText && <span>· {viewsText}</span>}
+                <span className={`font-mono text-[10.5px] ${isYt ? 'text-[#717171]' : 'text-white/45'}`}>
+                  {channel.channelId}
+                </span>
               </div>
               {channel.description && (
-                <p className="line-clamp-2 max-w-3xl text-xs leading-relaxed text-white/75">
+                <p
+                  className={`line-clamp-2 max-w-3xl text-xs leading-relaxed ${
+                    isYt ? 'text-[#aaaaaa]' : 'text-white/75'
+                  }`}
+                >
                   {channel.description}
                 </p>
               )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.12] px-4 py-2.5 sm:px-5">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 ${
+              isYt
+                ? 'border-b border-[#3f3f3f]'
+                : 'border-t border-white/[0.12] px-4 py-2.5 sm:px-5'
+            }`}
+          >
+            <div className={`flex flex-wrap items-center ${isYt ? 'gap-5' : 'gap-1.5'}`}>
               {CHANNEL_TABS.map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
-                    activeTab === t.id
-                      ? 'border border-white/25 bg-white/20 text-white'
-                      : 'text-white/70 hover:bg-white/10 hover:text-white'
-                  }`}
+                  className={
+                    isYt
+                      ? `cursor-pointer border-b-2 pb-2.5 text-sm font-medium whitespace-nowrap transition-colors ${
+                          activeTab === t.id
+                            ? 'border-[#f1f1f1] text-[#f1f1f1]'
+                            : 'border-transparent text-[#aaaaaa] hover:text-[#f1f1f1]'
+                        }`
+                      : `cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+                          activeTab === t.id
+                            ? 'border border-white/25 bg-white/20 text-white'
+                            : 'text-white/70 hover:bg-white/10 hover:text-white'
+                        }`
+                  }
                 >
                   {isJa ? t.labelJa : t.labelEn}
                 </button>
@@ -926,7 +1212,11 @@ export function ChannelView({
                 value={sort}
                 onChange={(e) => setSort(e.target.value as YouTubeChannelSort)}
                 aria-label={isJa ? '並び替え' : 'Sort'}
-                className="h-8 cursor-pointer rounded-lg border border-white/[0.14] bg-black/45 px-2.5 text-xs text-white focus:border-white/45 focus:outline-none"
+                className={
+                  isYt
+                    ? 'mb-2 h-8 cursor-pointer rounded-lg border border-[#303030] bg-[#212121] px-2.5 text-xs text-[#f1f1f1] focus:border-[#3ea6ff] focus:outline-none'
+                    : 'h-8 cursor-pointer rounded-lg border border-white/[0.14] bg-black/45 px-2.5 text-xs text-white focus:border-white/45 focus:outline-none'
+                }
               >
                 <option value="latest" className="bg-neutral-900">
                   {isJa ? '新しい順' : 'Latest'}
@@ -944,7 +1234,11 @@ export function ChannelView({
       )}
 
       {!channelLoading && channel && activeTab === 'about' && (
-        <div className={`space-y-4 rounded-2xl p-5 ${GLASS_CARD}`}>
+        <div
+          className={`space-y-4 rounded-2xl p-5 ${
+            isYt ? 'bg-[#181818] text-[#f1f1f1]' : GLASS_CARD
+          }`}
+        >
           <div className="space-y-1.5">
             <h2 className="text-sm font-semibold text-white">{isJa ? '概要' : 'Description'}</h2>
             {channel.description ? (
@@ -999,10 +1293,16 @@ export function ChannelView({
 
       {!channelLoading && channel && activeTab !== 'about' && (
         <div className="space-y-4">
-          {tabLoading && <VideoSkeletonGrid count={8} />}
+          {tabLoading && <VideoSkeletonGrid count={8} theme={theme} />}
 
           {!tabLoading && tabError && (
-            <div className="flex items-center gap-2 rounded-2xl border border-red-400/30 bg-red-950/35 px-4 py-3 text-xs text-red-200 backdrop-blur-xl">
+            <div
+              className={`flex items-center gap-2 rounded-2xl border px-4 py-3 text-xs ${
+                isYt
+                  ? 'border-[#3f3f3f] bg-[#212121] text-red-300'
+                  : 'border-red-400/30 bg-red-950/35 text-red-200 backdrop-blur-xl'
+              }`}
+            >
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{tabError}</span>
             </div>
@@ -1012,20 +1312,23 @@ export function ChannelView({
             <>
               {playlistItems.length === 0 ? (
                 <div
-                  className={`rounded-2xl px-5 py-8 text-center text-xs text-white/65 ${GLASS_CARD}`}
+                  className={`rounded-2xl px-5 py-8 text-center text-xs ${
+                    isYt ? 'bg-[#181818] text-[#aaaaaa]' : `${GLASS_CARD} text-white/65`
+                  }`}
                 >
                   {isJa
                     ? '公開プレイリストが見つかりませんでした。'
                     : 'No public playlists found.'}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                   {playlistItems.map((pl) => (
                     <SyrtisPlaylistCard
                       key={pl.playlistId}
                       playlist={pl}
                       isJa={isJa}
                       onNavigate={onNavigate}
+                      theme={theme}
                     />
                   ))}
                 </div>
@@ -1037,20 +1340,23 @@ export function ChannelView({
             <>
               {videoItems.length === 0 ? (
                 <div
-                  className={`rounded-2xl px-5 py-8 text-center text-xs text-white/65 ${GLASS_CARD}`}
+                  className={`rounded-2xl px-5 py-8 text-center text-xs ${
+                    isYt ? 'bg-[#181818] text-[#aaaaaa]' : `${GLASS_CARD} text-white/65`
+                  }`}
                 >
                   {isJa
                     ? 'このタブに表示できる動画はありません。'
                     : 'No videos available in this tab.'}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                   {videoItems.map((v) => (
                     <SyrtisVideoCard
                       key={v.videoId}
                       video={v}
                       isJa={isJa}
                       onNavigate={onNavigate}
+                      theme={theme}
                     />
                   ))}
                 </div>
@@ -1064,7 +1370,11 @@ export function ChannelView({
                 type="button"
                 disabled={tabLoadingMore}
                 onClick={() => setPage((p) => p + 1)}
-                className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-white/[0.16] bg-black/35 px-5 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-50"
+                className={
+                  isYt
+                    ? 'inline-flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[#272727] px-5 text-xs font-medium text-[#f1f1f1] hover:bg-[#3f3f3f] disabled:cursor-not-allowed disabled:opacity-50'
+                    : 'inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-white/[0.16] bg-black/35 px-5 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-50'
+                }
               >
                 {tabLoadingMore && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
                 <span>{isJa ? 'さらに読み込む' : 'Load more'}</span>
@@ -1087,6 +1397,7 @@ interface PlaylistViewProps {
   onNavigate: (url: string) => void;
   onLoadingChange?: (loading: boolean) => void;
   onTitleUpdate?: (title: string) => void;
+  theme?: SyrTubeTheme;
 }
 
 export function PlaylistView({
@@ -1099,7 +1410,9 @@ export function PlaylistView({
   onNavigate,
   onLoadingChange,
   onTitleUpdate,
+  theme = 'syrtis',
 }: PlaylistViewProps) {
+  const isYt = theme === 'youtube';
   const [playlist, setPlaylist] = useState<SyrtisPlaylist | null>(null);
   const [items, setItems] = useState<SyrtisVideo[]>([]);
   const [page, setPage] = useState(1);
@@ -1140,7 +1453,7 @@ export function PlaylistView({
         } else {
           if (res.playlist) {
             setPlaylist(res.playlist);
-            onTitleUpdateRef.current?.(`${res.playlist.title} - SyrtisPlayer`);
+            onTitleUpdateRef.current?.(`${res.playlist.title} - SyrTube`);
           }
           setHasMore(Boolean(res.hasMore));
           setItems((prev) => {
@@ -1183,17 +1496,29 @@ export function PlaylistView({
 
   return (
     <div className="space-y-5">
-      {loading && <VideoSkeletonGrid count={6} />}
+      {loading && <VideoSkeletonGrid count={6} theme={theme} />}
 
       {!loading && error && (
-        <div className="flex items-center gap-2 rounded-2xl border border-red-400/30 bg-red-950/35 px-4 py-3 text-xs text-red-200 backdrop-blur-xl">
+        <div
+          className={`flex items-center gap-2 rounded-2xl border px-4 py-3 text-xs ${
+            isYt
+              ? 'border-[#3f3f3f] bg-[#212121] text-red-300'
+              : 'border-red-400/30 bg-red-950/35 text-red-200 backdrop-blur-xl'
+          }`}
+        >
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {!loading && playlist && (
-        <div className={`flex flex-col gap-4 rounded-2xl p-4 sm:flex-row sm:p-5 ${GLASS_CARD}`}>
+        <div
+          className={`flex flex-col gap-4 rounded-2xl p-4 sm:flex-row sm:p-5 ${
+            isYt
+              ? 'bg-[linear-gradient(180deg,#2c2c2c_0%,#181818_100%)]'
+              : GLASS_CARD
+          }`}
+        >
           {playlist.thumbnail ? (
             <img
               src={playlist.thumbnail}
@@ -1209,8 +1534,20 @@ export function PlaylistView({
 
           <div className="flex min-w-0 flex-1 flex-col justify-between gap-3">
             <div className="space-y-1.5">
-              <h1 className="text-lg font-semibold text-white sm:text-xl">{playlist.title}</h1>
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-white/65">
+              <h1
+                className={
+                  isYt
+                    ? 'text-xl font-bold text-[#f1f1f1] sm:text-2xl'
+                    : 'text-lg font-semibold text-white sm:text-xl'
+                }
+              >
+                {playlist.title}
+              </h1>
+              <div
+                className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs ${
+                  isYt ? 'text-[#aaaaaa]' : 'text-white/65'
+                }`}
+              >
                 {playlist.channelName &&
                   (playlist.channelId ? (
                     <button
@@ -1224,7 +1561,7 @@ export function PlaylistView({
                   ) : (
                     <span>{playlist.channelName}</span>
                   ))}
-                {countLabel && <span>{countLabel}</span>}
+                {countLabel && <span className="tabular-nums">{countLabel}</span>}
                 {playlist.lastUpdated && <span>{playlist.lastUpdated}</span>}
               </div>
               {playlist.description && (
@@ -1241,7 +1578,11 @@ export function PlaylistView({
                   onClick={() =>
                     onNavigate(buildYouTubeWatchUrl(items[0].videoId, undefined, playlistId))
                   }
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-white/90 px-4 text-xs font-semibold text-neutral-950 hover:bg-white"
+                  className={
+                    isYt
+                      ? 'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[#f1f1f1] px-4 text-xs font-semibold text-[#0f0f0f] hover:bg-white'
+                      : 'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-white/90 px-4 text-xs font-semibold text-neutral-950 hover:bg-white'
+                  }
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
                   <span>{isJa ? '連続再生' : 'Play all'}</span>
@@ -1250,11 +1591,19 @@ export function PlaylistView({
               <button
                 type="button"
                 onClick={() => onToggleSave(playlist)}
-                className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 text-xs font-medium backdrop-blur-md transition-colors ${
-                  isSaved
-                    ? 'border border-white/25 bg-white/20 text-white'
-                    : 'border border-white/[0.16] bg-white/[0.08] text-white/90 hover:bg-white/[0.16]'
-                }`}
+                className={
+                  isYt
+                    ? `inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 text-xs font-medium transition-colors ${
+                        isSaved
+                          ? 'bg-[#3f3f3f] text-[#f1f1f1]'
+                          : 'bg-[#272727] text-[#f1f1f1] hover:bg-[#3f3f3f]'
+                      }`
+                    : `inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 text-xs font-medium backdrop-blur-md transition-colors ${
+                        isSaved
+                          ? 'border border-white/25 bg-white/20 text-white'
+                          : 'border border-white/[0.16] bg-white/[0.08] text-white/90 hover:bg-white/[0.16]'
+                      }`
+                }
               >
                 {isSaved ? (
                   <BookmarkCheck className="h-3.5 w-3.5" />
@@ -1271,7 +1620,7 @@ export function PlaylistView({
       )}
 
       {!loading && items.length > 0 && (
-        <div className="space-y-2">
+        <div className={isYt ? 'space-y-1' : 'space-y-2'}>
           {items.map((video, index) => {
             const duration = getDisplayDuration(video);
             const views = getDisplayViews(video, isJa);
@@ -1279,9 +1628,13 @@ export function PlaylistView({
             return (
               <article
                 key={`${video.videoId}-${index}`}
-                className={`flex items-center gap-3 rounded-xl p-2.5 transition-colors hover:border-white/25 hover:bg-black/45 ${GLASS_CARD}`}
+                className={
+                  isYt
+                    ? 'flex items-center gap-3 rounded-xl p-2 transition-colors hover:bg-[#272727]'
+                    : `flex items-center gap-3 rounded-xl p-2.5 transition-colors hover:border-white/25 hover:bg-black/45 ${GLASS_CARD}`
+                }
               >
-                <span className="w-6 shrink-0 text-center font-mono text-xs text-white/45">
+                <span className="w-6 shrink-0 text-center font-mono text-xs text-white/45 tabular-nums">
                   {index + 1}
                 </span>
                 <button
@@ -1372,6 +1725,7 @@ interface LibraryViewProps {
   onRemoveSearchHistory: (query: string) => void;
   onClearSearchHistory: () => void;
   onNavigate: (url: string) => void;
+  theme?: SyrTubeTheme;
 }
 
 export function LibraryView({
@@ -1383,34 +1737,54 @@ export function LibraryView({
   onRemoveSearchHistory,
   onClearSearchHistory,
   onNavigate,
+  theme = 'syrtis',
 }: LibraryViewProps) {
+  const isYt = theme === 'youtube';
   const handleClear = useCallback(() => {
     onClearSearchHistory();
   }, [onClearSearchHistory]);
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+    <div className="space-y-7">
+      <h1
+        className={
+          isYt
+            ? 'text-xl font-bold tracking-tight text-[#f1f1f1]'
+            : 'text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
+        }
+      >
         {isJa ? 'ライブラリ' : 'Library'}
       </h1>
 
       {/* Saved Playlists */}
       <section className="space-y-3">
         <div className="flex items-center gap-2">
-          <ListVideo className="h-4 w-4 text-white/80" />
-          <h2 className="text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+          <ListVideo className={`h-4 w-4 ${isYt ? 'text-[#f1f1f1]' : 'text-white/80'}`} />
+          <h2
+            className={
+              isYt
+                ? 'text-base font-semibold text-[#f1f1f1]'
+                : 'text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
+            }
+          >
             {isJa ? '保存済みプレイリスト' : 'Saved Playlists'}
           </h2>
-          <span className="text-xs text-white/50">{savedPlaylists.length}</span>
+          <span className={`text-xs tabular-nums ${isYt ? 'text-[#aaaaaa]' : 'text-white/50'}`}>
+            {savedPlaylists.length}
+          </span>
         </div>
         {savedPlaylists.length === 0 ? (
-          <p className={`rounded-2xl px-5 py-6 text-center text-xs text-white/65 ${GLASS_CARD}`}>
+          <p
+            className={`rounded-2xl px-5 py-6 text-center text-xs ${
+              isYt ? 'bg-[#181818] text-[#aaaaaa]' : `${GLASS_CARD} text-white/65`
+            }`}
+          >
             {isJa
               ? '保存したプレイリストはありません。プレイリストページから「保存」を押すとここに追加されます。'
               : 'No saved playlists yet. Open any playlist and click Save to bookmark it here.'}
           </p>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {savedPlaylists.map((pl) => (
               <SyrtisPlaylistCard
                 key={pl.playlistId}
@@ -1418,6 +1792,7 @@ export function LibraryView({
                 isJa={isJa}
                 onNavigate={onNavigate}
                 onRemove={() => onRemovePlaylist(pl)}
+                theme={theme}
               />
             ))}
           </div>
@@ -1428,8 +1803,14 @@ export function LibraryView({
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Search className="h-4 w-4 text-white/80" />
-            <h2 className="text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+            <Search className={`h-4 w-4 ${isYt ? 'text-[#f1f1f1]' : 'text-white/80'}`} />
+            <h2
+              className={
+                isYt
+                  ? 'text-base font-semibold text-[#f1f1f1]'
+                  : 'text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
+              }
+            >
               {isJa ? '検索履歴' : 'Search History'}
             </h2>
           </div>
@@ -1437,7 +1818,11 @@ export function LibraryView({
             <button
               type="button"
               onClick={handleClear}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/[0.12] bg-black/30 px-2.5 py-1 text-[11px] text-white/75 hover:bg-black/45 hover:text-white"
+              className={
+                isYt
+                  ? 'inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#272727] px-3 py-1 text-[11px] font-medium text-[#f1f1f1] hover:bg-[#3f3f3f]'
+                  : 'inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/[0.12] bg-black/30 px-2.5 py-1 text-[11px] text-white/75 hover:bg-black/45 hover:text-white'
+              }
             >
               <Trash2 className="h-3 w-3" />
               <span>{isJa ? 'すべて削除' : 'Clear all'}</span>
@@ -1445,15 +1830,27 @@ export function LibraryView({
           )}
         </div>
         {searchHistory.length === 0 ? (
-          <p className={`rounded-2xl px-5 py-6 text-center text-xs text-white/65 ${GLASS_CARD}`}>
+          <p
+            className={`rounded-2xl px-5 py-6 text-center text-xs ${
+              isYt ? 'bg-[#181818] text-[#aaaaaa]' : `${GLASS_CARD} text-white/65`
+            }`}
+          >
             {isJa ? '検索履歴はありません。' : 'No search history yet.'}
           </p>
         ) : (
-          <div className={`flex flex-wrap gap-2 rounded-2xl p-4 ${GLASS_CARD}`}>
+          <div
+            className={`flex flex-wrap gap-2 rounded-2xl p-4 ${
+              isYt ? 'bg-[#181818]' : GLASS_CARD
+            }`}
+          >
             {searchHistory.map((q) => (
               <div
                 key={q}
-                className="inline-flex items-center gap-1 rounded-full border border-white/[0.14] bg-white/[0.08] py-1 pr-1.5 pl-3 text-xs text-white/85"
+                className={
+                  isYt
+                    ? 'inline-flex items-center gap-1 rounded-lg bg-[#272727] py-1 pr-1.5 pl-3 text-xs text-[#f1f1f1]'
+                    : 'inline-flex items-center gap-1 rounded-full border border-white/[0.14] bg-white/[0.08] py-1 pr-1.5 pl-3 text-xs text-white/85'
+                }
               >
                 <button
                   type="button"
@@ -1479,18 +1876,30 @@ export function LibraryView({
       {/* Watch History */}
       <section className="space-y-3">
         <div className="flex items-center gap-2">
-          <History className="h-4 w-4 text-white/80" />
-          <h2 className="text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]">
+          <History className={`h-4 w-4 ${isYt ? 'text-[#f1f1f1]' : 'text-white/80'}`} />
+          <h2
+            className={
+              isYt
+                ? 'text-base font-semibold text-[#f1f1f1]'
+                : 'text-sm font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
+            }
+          >
             {isJa ? '視聴履歴' : 'Watch History'}
           </h2>
-          <span className="text-xs text-white/50">{recentVideos.length}</span>
+          <span className={`text-xs tabular-nums ${isYt ? 'text-[#aaaaaa]' : 'text-white/50'}`}>
+            {recentVideos.length}
+          </span>
         </div>
         {recentVideos.length === 0 ? (
-          <p className={`rounded-2xl px-5 py-6 text-center text-xs text-white/65 ${GLASS_CARD}`}>
+          <p
+            className={`rounded-2xl px-5 py-6 text-center text-xs ${
+              isYt ? 'bg-[#181818] text-[#aaaaaa]' : `${GLASS_CARD} text-white/65`
+            }`}
+          >
             {isJa ? 'まだ視聴履歴がありません。' : 'No watch history yet.'}
           </p>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {recentVideos.map((item) => (
               <SyrtisVideoCard
                 key={item.videoId}
@@ -1500,7 +1909,7 @@ export function LibraryView({
                   description: null,
                   thumbnail: buildYouTubeThumbnailUrl(item.videoId),
                   channelId: null,
-                  channelName: item.isShort ? 'SyrtisPlayer Shorts' : 'SyrtisPlayer',
+                  channelName: item.isShort ? 'SyrTube Shorts' : 'SyrTube',
                   channelThumbnail: null,
                   viewCount: null,
                   publishedAt: null,
@@ -1511,6 +1920,7 @@ export function LibraryView({
                 }}
                 isJa={isJa}
                 onNavigate={onNavigate}
+                theme={theme}
               />
             ))}
           </div>

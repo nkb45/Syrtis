@@ -169,7 +169,7 @@ export function TabStrip({
         dotClass: 'bg-white/80',
         iconClass: 'text-white/85',
         ringClass: 'border-t-white/80',
-        label: 'SyrtisPlayer',
+        label: 'SyrTube',
       }
     : getTabModeIndicator(hoveredMode, headlessRenderMode);
   const hoveredMeta = hoveredTab ? tabPreviews[hoveredTab.id] : undefined;
@@ -207,7 +207,7 @@ export function TabStrip({
                 dotClass: 'bg-white/80',
                 iconClass: 'text-white/85',
                 ringClass: 'border-t-white/80',
-                label: 'SyrtisPlayer',
+                label: 'SyrTube',
               }
             : getTabModeIndicator(tabMode, headlessRenderMode);
           return (
