@@ -13,7 +13,6 @@ import {
   type HeadlessRenderMode,
   type HeadlessStatusSnapshot,
 } from '../core/headlessClient';
-import type { PanicKeyConfig } from '../core/panicKey';
 import type { ProxyMode, SessionState } from '../core/types';
 import { useUiLang } from '../core/uiLang';
 import type { VBrowserPlusConfig } from '../core/vbrowserPlusClient';
@@ -63,10 +62,6 @@ interface AddressToolbarProps {
   onDeleteCustomWallpaper?: (id: string) => void;
   translucentChrome?: boolean;
   onToggleTranslucentChrome?: (enabled: boolean) => void;
-  panicConfig?: PanicKeyConfig;
-  onChangePanicConfig?: (next: PanicKeyConfig) => void;
-  onTriggerPanic?: () => void;
-  onPanicRecordingChange?: (recording: boolean) => void;
   vbrowserPlusConfig?: VBrowserPlusConfig | null;
 }
 
@@ -116,10 +111,6 @@ export function AddressToolbar({
   onDeleteCustomWallpaper,
   translucentChrome,
   onToggleTranslucentChrome,
-  panicConfig,
-  onChangePanicConfig,
-  onTriggerPanic,
-  onPanicRecordingChange,
   vbrowserPlusConfig,
 }: AddressToolbarProps) {
   const [lang] = useUiLang();
@@ -304,10 +295,6 @@ export function AddressToolbar({
         onDeleteCustomWallpaper={onDeleteCustomWallpaper}
         translucentChrome={translucentChrome}
         onToggleTranslucentChrome={onToggleTranslucentChrome}
-        panicConfig={panicConfig}
-        onChangePanicConfig={onChangePanicConfig}
-        onTriggerPanic={onTriggerPanic}
-        onPanicRecordingChange={onPanicRecordingChange}
         vbrowserPlusConfig={vbrowserPlusConfig}
       />
 

@@ -107,7 +107,9 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
     }
 
     case 'SELECT_TAB': {
-      if (!state.tabs.some((t) => t.id === action.id)) return state;
+      if (state.activeTabId === action.id || !state.tabs.some((t) => t.id === action.id)) {
+        return state;
+      }
       return { ...state, activeTabId: action.id };
     }
 
@@ -188,25 +190,32 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
     }
 
     case 'SET_TAB_URL_DISPLAY': {
-      return {
-        ...state,
-        tabs: state.tabs.map((t) =>
-          t.id === action.id
-            ? {
-                ...t,
-                urlInput: action.displayUrl || t.urlInput,
-                currentUrl: action.displayUrl || t.currentUrl,
-              }
-            : t
-        ),
-      };
+      let changed = false;
+      const nextTabs = state.tabs.map((t) => {
+        if (t.id !== action.id) return t;
+        const nextUrlInput = action.displayUrl || t.urlInput;
+        const nextCurrentUrl = action.displayUrl || t.currentUrl;
+        if (nextUrlInput === t.urlInput && nextCurrentUrl === t.currentUrl) return t;
+        changed = true;
+        return {
+          ...t,
+          urlInput: nextUrlInput,
+          currentUrl: nextCurrentUrl,
+        };
+      });
+      return changed ? { ...state, tabs: nextTabs } : state;
     }
 
     case 'CLEAR_TAB_LOADING': {
-      return {
-        ...state,
-        tabs: state.tabs.map((t) => (t.id === action.id && t.isLoading ? { ...t, isLoading: false } : t)),
-      };
+      let changed = false;
+      const nextTabs = state.tabs.map((t) => {
+        if (t.id === action.id && t.isLoading) {
+          changed = true;
+          return { ...t, isLoading: false };
+        }
+        return t;
+      });
+      return changed ? { ...state, tabs: nextTabs } : state;
     }
 
     case 'RESET_TAB_HOME': {
@@ -230,56 +239,79 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
     }
 
     case 'CLEAR_TAB_ERROR': {
-      return {
-        ...state,
-        tabs: state.tabs.map((t) => (t.id === action.id ? { ...t, error: null } : t)),
-      };
+      let changed = false;
+      const nextTabs = state.tabs.map((t) => {
+        if (t.id === action.id && t.error !== null) {
+          changed = true;
+          return { ...t, error: null };
+        }
+        return t;
+      });
+      return changed ? { ...state, tabs: nextTabs } : state;
     }
 
     case 'SET_TAB_ERROR': {
-      return {
-        ...state,
-        tabs: state.tabs.map((t) =>
-          t.id === action.id ? { ...t, isLoading: false, error: action.error } : t
-        ),
-      };
+      let changed = false;
+      const nextTabs = state.tabs.map((t) => {
+        if (t.id === action.id && (t.isLoading || t.error !== action.error)) {
+          changed = true;
+          return { ...t, isLoading: false, error: action.error };
+        }
+        return t;
+      });
+      return changed ? { ...state, tabs: nextTabs } : state;
     }
 
     case 'SET_EXTERNAL_TAB_STATE': {
-      return {
-        ...state,
-        tabs: state.tabs.map((t) => {
-          if (t.id !== action.id) return t;
-          const nextUrl = action.displayUrl || t.currentUrl;
-          let nextStack = t.historyStack;
-          let nextIdx = t.historyIndex;
-          if (action.pushHistory && nextUrl && t.historyStack[t.historyIndex] !== nextUrl) {
-            if (t.historyIndex > 0 && t.historyStack[t.historyIndex - 1] === nextUrl) {
-              nextIdx = t.historyIndex - 1;
-            } else if (
-              t.historyIndex >= 0 &&
-              t.historyIndex < t.historyStack.length - 1 &&
-              t.historyStack[t.historyIndex + 1] === nextUrl
-            ) {
-              nextIdx = t.historyIndex + 1;
-            } else {
-              const truncated = t.historyStack.slice(0, t.historyIndex + 1);
-              nextStack = [...truncated, nextUrl];
-              nextIdx = nextStack.length - 1;
-            }
+      let changed = false;
+      const nextTabs = state.tabs.map((t) => {
+        if (t.id !== action.id) return t;
+        const nextUrl = action.displayUrl || t.currentUrl;
+        let nextStack = t.historyStack;
+        let nextIdx = t.historyIndex;
+        if (action.pushHistory && nextUrl && t.historyStack[t.historyIndex] !== nextUrl) {
+          if (t.historyIndex > 0 && t.historyStack[t.historyIndex - 1] === nextUrl) {
+            nextIdx = t.historyIndex - 1;
+          } else if (
+            t.historyIndex >= 0 &&
+            t.historyIndex < t.historyStack.length - 1 &&
+            t.historyStack[t.historyIndex + 1] === nextUrl
+          ) {
+            nextIdx = t.historyIndex + 1;
+          } else {
+            const truncated = t.historyStack.slice(0, t.historyIndex + 1);
+            nextStack = [...truncated, nextUrl];
+            nextIdx = nextStack.length - 1;
           }
-          return {
-            ...t,
-            title: action.title ?? t.title,
-            urlInput: nextUrl || t.urlInput,
-            currentUrl: nextUrl,
-            isLoading: action.isLoading ?? t.isLoading,
-            error: action.error !== undefined ? action.error : t.error,
-            historyStack: nextStack,
-            historyIndex: nextIdx,
-          };
-        }),
-      };
+        }
+        const nextTitle = action.title ?? t.title;
+        const nextUrlInput = nextUrl || t.urlInput;
+        const nextLoading = action.isLoading ?? t.isLoading;
+        const nextError = action.error !== undefined ? action.error : t.error;
+        if (
+          nextTitle === t.title &&
+          nextUrlInput === t.urlInput &&
+          nextUrl === t.currentUrl &&
+          nextLoading === t.isLoading &&
+          nextError === t.error &&
+          nextStack === t.historyStack &&
+          nextIdx === t.historyIndex
+        ) {
+          return t;
+        }
+        changed = true;
+        return {
+          ...t,
+          title: nextTitle,
+          urlInput: nextUrlInput,
+          currentUrl: nextUrl,
+          isLoading: nextLoading,
+          error: nextError,
+          historyStack: nextStack,
+          historyIndex: nextIdx,
+        };
+      });
+      return changed ? { ...state, tabs: nextTabs } : state;
     }
 
     case 'RESTORE_SAVED_TABS': {

@@ -11,10 +11,10 @@ import {
   loadPanicConfig,
   matchesPanicKeyStroke,
   normalizePanicRedirectUrl,
+  PANIC_STORAGE_KEY,
   type PanicKeyConfig,
   type PanicKeyEventLike,
   PanicTapTracker,
-  savePanicConfig,
 } from './core/panicKey';
 import { useUiLang } from './core/uiLang';
 import { useHorizonBrowser } from './core/browserEngine';
@@ -109,7 +109,25 @@ export default function App() {
   const panicConfigRef = useRef<PanicKeyConfig>(panicConfig);
   panicConfigRef.current = panicConfig;
   const panicTapTrackerRef = useRef<PanicTapTracker>(new PanicTapTracker());
-  const isRecordingPanicKeyRef = useRef<boolean>(false);
+  useEffect(() => {
+    const syncPanicConfig = () => {
+      panicTapTrackerRef.current.reset();
+      const next = loadPanicConfig();
+      const serialized = JSON.stringify(next);
+      setPanicConfig((prev) => (JSON.stringify(prev) === serialized ? prev : next));
+    };
+    const handleStorage = (ev: StorageEvent) => {
+      if (ev.key === PANIC_STORAGE_KEY || ev.key === null) {
+        syncPanicConfig();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('focus', syncPanicConfig);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('focus', syncPanicConfig);
+    };
+  }, []);
   const [customWallpapers, setCustomWallpapers] = useState<HomeWallpaper[]>(() =>
     loadCustomWallpapers()
   );
@@ -1684,7 +1702,6 @@ export default function App() {
 
   const checkAndTriggerPanicKey = useCallback(
     (ev: PanicKeyEventLike, isEditableTarget: boolean): boolean => {
-      if (isRecordingPanicKeyRef.current) return false;
       const cfg = panicConfigRef.current;
       if (!cfg.enabled) return false;
       if (!matchesPanicKeyStroke(ev, cfg.binding, isEditableTarget)) {
@@ -1937,17 +1954,6 @@ export default function App() {
               onToggleTranslucentChrome={(enabled) => {
                 setTranslucentChrome(enabled);
                 saveTranslucentChrome(enabled);
-              }}
-              panicConfig={panicConfig}
-              onChangePanicConfig={(next) => {
-                panicTapTrackerRef.current.reset();
-                setPanicConfig(next);
-                savePanicConfig(next);
-              }}
-              onTriggerPanic={triggerPanic}
-              onPanicRecordingChange={(recording) => {
-                isRecordingPanicKeyRef.current = recording;
-                panicTapTrackerRef.current.reset();
               }}
               vbrowserPlusConfig={vpConfig}
             />

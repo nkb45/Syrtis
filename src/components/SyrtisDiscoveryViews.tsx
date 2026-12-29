@@ -16,7 +16,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchYouTubeChannel,
   fetchYouTubeChannelPlaylists,
@@ -431,10 +431,14 @@ export function TrendingView({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const onLoadingChangeRef = useRef(onLoadingChange);
+  onLoadingChangeRef.current = onLoadingChange;
+  const onTitleUpdateRef = useRef(onTitleUpdate);
+  onTitleUpdateRef.current = onTitleUpdate;
 
   useEffect(() => {
-    onTitleUpdate?.(isJa ? 'トレンド - SyrtisPlayer' : 'Trending - SyrtisPlayer');
-  }, [isJa, onTitleUpdate]);
+    onTitleUpdateRef.current?.(isJa ? 'トレンド - SyrtisPlayer' : 'Trending - SyrtisPlayer');
+  }, [isJa]);
 
   useEffect(() => {
     setPage(1);
@@ -447,7 +451,7 @@ export function TrendingView({
     const isFirstPage = page === 1;
     if (isFirstPage) {
       setLoading(true);
-      onLoadingChange?.(true);
+      onLoadingChangeRef.current?.(true);
     } else {
       setLoadingMore(true);
     }
@@ -469,7 +473,7 @@ export function TrendingView({
           );
           setLoading(false);
           setLoadingMore(false);
-          onLoadingChange?.(false);
+          onLoadingChangeRef.current?.(false);
           return;
         }
         setCategories(res.categories || []);
@@ -492,20 +496,20 @@ export function TrendingView({
         });
         setLoading(false);
         setLoadingMore(false);
-        onLoadingChange?.(false);
+        onLoadingChangeRef.current?.(false);
       })
       .catch(() => {
         if (cancelled) return;
         setLoading(false);
         setLoadingMore(false);
-        onLoadingChange?.(false);
+        onLoadingChangeRef.current?.(false);
       });
 
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [region, category, page, reloadKey, isJa, onLoadingChange]);
+  }, [region, category, page, reloadKey, isJa]);
 
   const timeLabel = formatFetchedAt(fetchedAt, isJa);
 
@@ -670,6 +674,10 @@ export function ChannelView({
   const [tabLoading, setTabLoading] = useState(false);
   const [tabLoadingMore, setTabLoadingMore] = useState(false);
   const [tabError, setTabError] = useState<string | null>(null);
+  const onLoadingChangeRef = useRef(onLoadingChange);
+  onLoadingChangeRef.current = onLoadingChange;
+  const onTitleUpdateRef = useRef(onTitleUpdate);
+  onTitleUpdateRef.current = onTitleUpdate;
 
   useEffect(() => {
     setActiveTab('home');
@@ -690,7 +698,7 @@ export function ChannelView({
     let cancelled = false;
     setChannelLoading(true);
     setChannelError(null);
-    onLoadingChange?.(true);
+    onLoadingChangeRef.current?.(true);
 
     fetchYouTubeChannel(channelId, region, controller.signal)
       .then((res) => {
@@ -703,22 +711,22 @@ export function ChannelView({
           );
         } else {
           setChannel(res.channel);
-          onTitleUpdate?.(`${res.channel.title} - SyrtisPlayer`);
+          onTitleUpdateRef.current?.(`${res.channel.title} - SyrtisPlayer`);
         }
         setChannelLoading(false);
-        onLoadingChange?.(false);
+        onLoadingChangeRef.current?.(false);
       })
       .catch(() => {
         if (cancelled) return;
         setChannelLoading(false);
-        onLoadingChange?.(false);
+        onLoadingChangeRef.current?.(false);
       });
 
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [channelId, region, reloadKey, isJa, onLoadingChange, onTitleUpdate]);
+  }, [channelId, region, reloadKey, isJa]);
 
   useEffect(() => {
     if (activeTab === 'about') return;
@@ -1099,6 +1107,10 @@ export function PlaylistView({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const onLoadingChangeRef = useRef(onLoadingChange);
+  onLoadingChangeRef.current = onLoadingChange;
+  const onTitleUpdateRef = useRef(onTitleUpdate);
+  onTitleUpdateRef.current = onTitleUpdate;
 
   useEffect(() => {
     setPage(1);
@@ -1111,7 +1123,7 @@ export function PlaylistView({
     const isFirstPage = page === 1;
     if (isFirstPage) {
       setLoading(true);
-      onLoadingChange?.(true);
+      onLoadingChangeRef.current?.(true);
     } else {
       setLoadingMore(true);
     }
@@ -1128,7 +1140,7 @@ export function PlaylistView({
         } else {
           if (res.playlist) {
             setPlaylist(res.playlist);
-            onTitleUpdate?.(`${res.playlist.title} - SyrtisPlayer`);
+            onTitleUpdateRef.current?.(`${res.playlist.title} - SyrtisPlayer`);
           }
           setHasMore(Boolean(res.hasMore));
           setItems((prev) => {
@@ -1146,20 +1158,20 @@ export function PlaylistView({
         }
         setLoading(false);
         setLoadingMore(false);
-        onLoadingChange?.(false);
+        onLoadingChangeRef.current?.(false);
       })
       .catch(() => {
         if (cancelled) return;
         setLoading(false);
         setLoadingMore(false);
-        onLoadingChange?.(false);
+        onLoadingChangeRef.current?.(false);
       });
 
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [playlistId, region, page, reloadKey, isJa, onLoadingChange, onTitleUpdate]);
+  }, [playlistId, region, page, reloadKey, isJa]);
 
   const isSaved = savedPlaylists.some((p) => p.playlistId === playlistId);
   const countLabel =

@@ -4,6 +4,7 @@ import {
   bindingFromKeyboardEvent,
   DEFAULT_PANIC_CONFIG,
   formatPanicBinding,
+  isSettingsPath,
   matchesPanicKeyStroke,
   normalizePanicRedirectUrl,
   PanicTapTracker,
@@ -139,3 +140,13 @@ test('sanitizePanicConfig recovers cleanly from malformed data', () => {
   assert.equal(safe.redirectUrl, DEFAULT_PANIC_CONFIG.redirectUrl);
   assert.equal(safe.binding.key, 'F9');
 });
+
+test('isSettingsPath matches /settings with optional trailing slashes only', () => {
+  assert.equal(isSettingsPath('/settings'), true);
+  assert.equal(isSettingsPath('/settings/'), true);
+  assert.equal(isSettingsPath('/settings///'), true);
+  assert.equal(isSettingsPath('/'), false);
+  assert.equal(isSettingsPath('/aboutblank'), false);
+  assert.equal(isSettingsPath('/settings/extra'), false);
+});
+

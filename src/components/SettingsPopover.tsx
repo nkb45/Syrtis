@@ -6,7 +6,6 @@ import {
   Image,
   Layers,
   Settings,
-  ShieldAlert,
   Upload,
   X,
 } from 'lucide-react';
@@ -18,13 +17,6 @@ import {
   type HeadlessRenderMode,
   type HeadlessStatusSnapshot,
 } from '../core/headlessClient';
-import {
-  bindingFromKeyboardEvent,
-  formatPanicBinding,
-  normalizePanicRedirectUrl,
-  PANIC_URL_PRESETS,
-  type PanicKeyConfig,
-} from '../core/panicKey';
 import { useUiLang } from '../core/uiLang';
 import type { VBrowserPlusConfig } from '../core/vbrowserPlusClient';
 import type { HomeWallpaper } from '../core/wallpapers';
@@ -59,10 +51,6 @@ interface SettingsPopoverProps {
   onDeleteCustomWallpaper?: (id: string) => void;
   translucentChrome?: boolean;
   onToggleTranslucentChrome?: (enabled: boolean) => void;
-  panicConfig?: PanicKeyConfig;
-  onChangePanicConfig?: (next: PanicKeyConfig) => void;
-  onTriggerPanic?: () => void;
-  onPanicRecordingChange?: (recording: boolean) => void;
   vbrowserPlusConfig?: VBrowserPlusConfig | null;
 }
 
@@ -90,10 +78,6 @@ export function SettingsPopover({
   onDeleteCustomWallpaper,
   translucentChrome = true,
   onToggleTranslucentChrome,
-  panicConfig,
-  onChangePanicConfig,
-  onTriggerPanic,
-  onPanicRecordingChange,
   vbrowserPlusConfig = null,
 }: SettingsPopoverProps) {
   const [lang, setLang] = useUiLang();
@@ -105,9 +89,6 @@ export function SettingsPopover({
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const [isUploadingWallpaper, setIsUploadingWallpaper] = useState(false);
   const [wallpaperUploadError, setWallpaperUploadError] = useState<string | null>(null);
-  const [isRecordingPanicKey, setIsRecordingPanicKey] = useState(false);
-  const [panicUrlDraft, setPanicUrlDraft] = useState(panicConfig?.redirectUrl ?? '');
-  const [panicUrlError, setPanicUrlError] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -131,7 +112,6 @@ export function SettingsPopover({
         setRendered(true);
         setOpen(true);
         setWallpaperUploadError(null);
-        setPanicUrlError(null);
         onSettingsOpen?.();
         return;
       }
@@ -139,8 +119,6 @@ export function SettingsPopover({
       setOpen(false);
       setModeMenuOpen(false);
       setEngineMenuOpen(false);
-      setIsRecordingPanicKey(false);
-      onPanicRecordingChange?.(false);
 
       const prefersReducedMotion =
         typeof window !== 'undefined' &&
@@ -158,31 +136,8 @@ export function SettingsPopover({
         closeTimerRef.current = null;
       }, CLOSE_ANIMATION_MS);
     },
-    [clearCloseTimer, onPanicRecordingChange, onSettingsOpen, rendered]
+    [clearCloseTimer, onSettingsOpen, rendered]
   );
-
-  useEffect(() => {
-    if (panicConfig) {
-      setPanicUrlDraft(panicConfig.redirectUrl);
-    }
-  }, [panicConfig]);
-
-  useEffect(() => {
-    onPanicRecordingChange?.(isRecordingPanicKey);
-    if (!isRecordingPanicKey || !panicConfig || !onChangePanicConfig) return;
-
-    const handleCaptureKeyDown = (ev: KeyboardEvent) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const nextBinding = bindingFromKeyboardEvent(ev, Boolean(panicConfig.binding.doubleTap));
-      if (!nextBinding) return;
-      onChangePanicConfig({ ...panicConfig, binding: nextBinding });
-      setIsRecordingPanicKey(false);
-    };
-
-    window.addEventListener('keydown', handleCaptureKeyDown, true);
-    return () => window.removeEventListener('keydown', handleCaptureKeyDown, true);
-  }, [isRecordingPanicKey, onChangePanicConfig, onPanicRecordingChange, panicConfig]);
 
   useEffect(() => {
     return () => {
@@ -218,7 +173,6 @@ export function SettingsPopover({
       }
     };
     const handleKeyDown = (ev: KeyboardEvent) => {
-      if (isRecordingPanicKey) return;
       if (ev.key === 'Escape') {
         if (modeMenuOpen) {
           setModeMenuOpen(false);
@@ -238,7 +192,7 @@ export function SettingsPopover({
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [engineMenuOpen, isRecordingPanicKey, modeMenuOpen, open, setPopoverOpen]);
+  }, [engineMenuOpen, modeMenuOpen, open, setPopoverOpen]);
 
   useEffect(() => {
     if (mode !== 'headless') {
@@ -802,209 +756,6 @@ export function SettingsPopover({
                     {translucentChrome ? 'ON' : 'OFF'}
                   </span>
                 </button>
-              </div>
-            )}
-
-            {panicConfig && onChangePanicConfig && (
-              <div className="mt-3.5 border-t border-white/[0.10] pt-3">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-medium tracking-wider text-white/55 uppercase">
-                    <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{isJa ? 'パニックキー' : 'Panic key'}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {onTriggerPanic && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPopoverOpen(false);
-                          onTriggerPanic();
-                        }}
-                        className="cursor-pointer rounded-md border border-white/[0.16] bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-white/80 transition-colors hover:bg-white/[0.16] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
-                      >
-                        {isJa ? '今すぐ実行' : 'Trigger'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      aria-pressed={panicConfig.enabled}
-                      onClick={() =>
-                        onChangePanicConfig({ ...panicConfig, enabled: !panicConfig.enabled })
-                      }
-                      className={`cursor-pointer rounded-md px-2 py-0.5 font-mono text-[10px] font-medium ring-1 transition-colors ${
-                        panicConfig.enabled
-                          ? 'bg-white/[0.18] text-white ring-white/25'
-                          : 'bg-white/[0.04] text-white/50 ring-white/[0.10] hover:text-white/80'
-                      }`}
-                    >
-                      {panicConfig.enabled ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
-                </div>
-
-                {panicConfig.enabled && (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setIsRecordingPanicKey((prev) => !prev)}
-                        className={`flex-1 cursor-pointer truncate rounded-lg px-2.5 py-1.5 text-left font-mono text-[11px] ring-1 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 ${
-                          isRecordingPanicKey
-                            ? 'bg-white/[0.20] text-white ring-white/65'
-                            : 'bg-white/[0.06] text-white/90 ring-white/[0.12] hover:bg-white/[0.12]'
-                        }`}
-                      >
-                        {isRecordingPanicKey
-                          ? isJa
-                            ? 'キーを押してください...'
-                            : 'Press any key...'
-                          : formatPanicBinding(panicConfig.binding)}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={Boolean(panicConfig.binding.doubleTap)}
-                        onClick={() =>
-                          onChangePanicConfig({
-                            ...panicConfig,
-                            binding: {
-                              ...panicConfig.binding,
-                              doubleTap: !panicConfig.binding.doubleTap,
-                            },
-                          })
-                        }
-                        title={
-                          isJa
-                            ? '同じキーを2回連続で押したときだけ発動'
-                            : 'Require quick double-tap to trigger'
-                        }
-                        className={`shrink-0 cursor-pointer rounded-lg px-2 py-1.5 font-mono text-[10.5px] ring-1 transition-colors ${
-                          panicConfig.binding.doubleTap
-                            ? 'bg-white/[0.18] text-white ring-white/30'
-                            : 'bg-white/[0.05] text-white/55 ring-white/[0.10] hover:text-white'
-                        }`}
-                      >
-                        ×2
-                      </button>
-                    </div>
-
-                    <div
-                      role="group"
-                      aria-label={isJa ? 'パニック時の動作' : 'Panic action'}
-                      className="grid grid-cols-2 gap-1 rounded-lg bg-white/[0.06] p-1 ring-1 ring-white/[0.10]"
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={panicConfig.action === 'redirect'}
-                        onClick={() =>
-                          onChangePanicConfig({ ...panicConfig, action: 'redirect' })
-                        }
-                        className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-                          panicConfig.action === 'redirect'
-                            ? 'bg-white/[0.18] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                            : 'text-white/60 hover:text-white'
-                        }`}
-                      >
-                        {isJa ? '別サイトへ移動' : 'Redirect'}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={panicConfig.action === 'wipe_home'}
-                        onClick={() =>
-                          onChangePanicConfig({ ...panicConfig, action: 'wipe_home' })
-                        }
-                        className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-                          panicConfig.action === 'wipe_home'
-                            ? 'bg-white/[0.18] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                            : 'text-white/60 hover:text-white'
-                        }`}
-                      >
-                        {isJa ? '全消去してホーム' : 'Wipe & Home'}
-                      </button>
-                    </div>
-
-                    {panicConfig.action === 'redirect' && (
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap gap-1">
-                          {PANIC_URL_PRESETS.map((preset) => {
-                            const active = panicConfig.redirectUrl === preset.url;
-                            return (
-                              <button
-                                key={preset.id}
-                                type="button"
-                                onClick={() => {
-                                  setPanicUrlDraft(preset.url);
-                                  setPanicUrlError(null);
-                                  onChangePanicConfig({
-                                    ...panicConfig,
-                                    redirectUrl: preset.url,
-                                  });
-                                }}
-                                className={`cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-medium ring-1 transition-colors ${
-                                  active
-                                    ? 'bg-white/[0.18] text-white ring-white/30'
-                                    : 'bg-white/[0.04] text-white/65 ring-white/[0.08] hover:text-white'
-                                }`}
-                              >
-                                {preset.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <input
-                          type="url"
-                          value={panicUrlDraft}
-                          aria-label={isJa ? '退避先URL' : 'Panic redirect URL'}
-                          placeholder="https://classroom.google.com/"
-                          onChange={(ev) => {
-                            setPanicUrlDraft(ev.target.value);
-                            setPanicUrlError(null);
-                          }}
-                          onBlur={() => {
-                            const check = normalizePanicRedirectUrl(panicUrlDraft);
-                            if (check.ok) {
-                              setPanicUrlDraft(check.url);
-                              setPanicUrlError(null);
-                              if (check.url !== panicConfig.redirectUrl) {
-                                onChangePanicConfig({ ...panicConfig, redirectUrl: check.url });
-                              }
-                            } else {
-                              setPanicUrlError(check.reason);
-                            }
-                          }}
-                          onKeyDown={(ev) => {
-                            if (ev.key === 'Enter') {
-                              ev.preventDefault();
-                              (ev.currentTarget as HTMLInputElement).blur();
-                            }
-                          }}
-                          className="w-full rounded-lg border border-white/[0.14] bg-black/35 px-2.5 py-1.5 font-mono text-[11px] text-white placeholder:text-white/35 focus:border-white/45 focus:outline-none"
-                        />
-                        {panicUrlError && (
-                          <p role="alert" className="text-[10px] text-red-300">
-                            {panicUrlError}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      aria-pressed={panicConfig.clearHistory}
-                      onClick={() =>
-                        onChangePanicConfig({
-                          ...panicConfig,
-                          clearHistory: !panicConfig.clearHistory,
-                        })
-                      }
-                      className="flex w-full cursor-pointer items-center justify-between rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[11px] text-white/75 ring-1 ring-white/[0.08] transition-colors hover:bg-white/[0.09] hover:text-white"
-                    >
-                      <span>{isJa ? '発動時に閲覧履歴も消去' : 'Also clear browsing history'}</span>
-                      <span className="font-mono text-[10.5px] text-white/65">
-                        {panicConfig.clearHistory ? 'ON' : 'OFF'}
-                      </span>
-                    </button>
-                  </div>
-                )}
               </div>
             )}
 

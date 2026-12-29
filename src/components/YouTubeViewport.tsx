@@ -1119,6 +1119,12 @@ export function YouTubeViewport({
   onLoadingChangeRef.current = onLoadingChange;
   const onTitleUpdateRef = useRef(onTitleUpdate);
   onTitleUpdateRef.current = onTitleUpdate;
+  const handleChildLoadingChange = useCallback((loading: boolean) => {
+    onLoadingChangeRef.current?.(loading);
+  }, []);
+  const handleChildTitleUpdate = useCallback((title: string) => {
+    onTitleUpdateRef.current?.(title);
+  }, []);
 
   const handleEngineChange = useCallback((next: YouTubePlayerEngine) => {
     setPlayerEngine(next);
@@ -2165,8 +2171,8 @@ export function YouTubeViewport({
               isJa={isJa}
               reloadKey={reloadKey}
               onNavigate={onNavigate}
-              onLoadingChange={onLoadingChange}
-              onTitleUpdate={onTitleUpdate}
+              onLoadingChange={handleChildLoadingChange}
+              onTitleUpdate={handleChildTitleUpdate}
             />
           )}
 
@@ -2178,8 +2184,8 @@ export function YouTubeViewport({
               isJa={isJa}
               reloadKey={reloadKey}
               onNavigate={onNavigate}
-              onLoadingChange={onLoadingChange}
-              onTitleUpdate={onTitleUpdate}
+              onLoadingChange={handleChildLoadingChange}
+              onTitleUpdate={handleChildTitleUpdate}
             />
           )}
 
@@ -2193,8 +2199,8 @@ export function YouTubeViewport({
               savedPlaylists={savedPlaylists}
               onToggleSave={handleToggleSavePlaylist}
               onNavigate={onNavigate}
-              onLoadingChange={onLoadingChange}
-              onTitleUpdate={onTitleUpdate}
+              onLoadingChange={handleChildLoadingChange}
+              onTitleUpdate={handleChildTitleUpdate}
             />
           )}
 

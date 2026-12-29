@@ -27,6 +27,11 @@ export interface PanicUrlPreset {
 export const PANIC_STORAGE_KEY = 'syrtis.panic.config';
 export const PANIC_DOUBLE_TAP_WINDOW_MS = 450;
 
+export function isSettingsPath(pathname: string): boolean {
+  const normalized = pathname.replace(/\/+$/, '');
+  return normalized === '/settings';
+}
+
 export const PANIC_URL_PRESETS: PanicUrlPreset[] = [
   { id: 'classroom', label: 'Classroom', url: 'https://classroom.google.com/' },
   { id: 'docs', label: 'Docs', url: 'https://docs.google.com/' },
