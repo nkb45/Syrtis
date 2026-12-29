@@ -1,4 +1,12 @@
-export type YouTubeViewKind = 'home' | 'watch' | 'search' | 'shorts' | 'music';
+export type YouTubeViewKind =
+  | 'home'
+  | 'trending'
+  | 'watch'
+  | 'search'
+  | 'shorts'
+  | 'channel'
+  | 'playlist'
+  | 'library';
 
 export interface ParsedYouTubeUrl {
   view: YouTubeViewKind;
@@ -6,6 +14,8 @@ export interface ParsedYouTubeUrl {
   canonicalUrl: string;
   host: string;
   videoId?: string;
+  channelId?: string;
+  playlistId?: string;
   query?: string;
   startSeconds?: number;
 }
@@ -24,12 +34,24 @@ export const YOUTUBE_ALLOWED_HOSTS: ReadonlySet<string> = new Set([
 ]);
 
 export const YOUTUBE_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+export const YOUTUBE_CHANNEL_ID_RE = /^UC[a-zA-Z0-9_-]{22}$/;
+export const YOUTUBE_PLAYLIST_ID_RE = /^[a-zA-Z0-9_-]{10,64}$/;
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 
 export function isValidYouTubeVideoId(value: string | null | undefined): value is string {
   if (typeof value !== 'string') return false;
   return YOUTUBE_VIDEO_ID_RE.test(value.trim());
+}
+
+export function isValidYouTubeChannelId(value: string | null | undefined): value is string {
+  if (typeof value !== 'string') return false;
+  return YOUTUBE_CHANNEL_ID_RE.test(value.trim());
+}
+
+export function isValidYouTubePlaylistId(value: string | null | undefined): value is string {
+  if (typeof value !== 'string') return false;
+  return YOUTUBE_PLAYLIST_ID_RE.test(value.trim());
 }
 
 /**
@@ -102,9 +124,16 @@ function normalizeExactHostname(hostname: string): string {
   return hostname.toLowerCase().replace(/\.+$/, '');
 }
 
-export function buildYouTubeWatchUrl(videoId: string, startSeconds?: number): string {
+export function buildYouTubeWatchUrl(
+  videoId: string,
+  startSeconds?: number,
+  playlistId?: string
+): string {
   const url = new URL('https://www.youtube.com/watch');
   url.searchParams.set('v', videoId);
+  if (playlistId && isValidYouTubePlaylistId(playlistId)) {
+    url.searchParams.set('list', playlistId);
+  }
   if (typeof startSeconds === 'number' && startSeconds > 0) {
     url.searchParams.set('t', `${Math.floor(startSeconds)}s`);
   }
@@ -121,22 +150,26 @@ export function buildYouTubeSearchUrl(query: string): string {
   return url.toString();
 }
 
-export function buildYouTubeHomeUrl(): string {
-  return 'https://www.youtube.com/';
+export function buildYouTubeChannelUrl(channelId: string): string {
+  return `https://www.youtube.com/channel/${encodeURIComponent(channelId)}`;
 }
 
-export function buildYouTubeMusicUrl(opts?: { videoId?: string; query?: string }): string {
-  if (opts?.videoId && isValidYouTubeVideoId(opts.videoId)) {
-    const url = new URL('https://music.youtube.com/watch');
-    url.searchParams.set('v', opts.videoId);
-    return url.toString();
-  }
-  if (opts?.query && opts.query.trim()) {
-    const url = new URL('https://music.youtube.com/search');
-    url.searchParams.set('q', opts.query.trim());
-    return url.toString();
-  }
-  return 'https://music.youtube.com/';
+export function buildYouTubePlaylistUrl(playlistId: string): string {
+  const url = new URL('https://www.youtube.com/playlist');
+  url.searchParams.set('list', playlistId.trim());
+  return url.toString();
+}
+
+export function buildYouTubeTrendingUrl(): string {
+  return 'https://www.youtube.com/feed/trending';
+}
+
+export function buildYouTubeLibraryUrl(): string {
+  return 'https://www.youtube.com/feed/library';
+}
+
+export function buildYouTubeHomeUrl(): string {
+  return 'https://www.youtube.com/';
 }
 
 export function buildYouTubeThumbnailUrl(videoId: string): string {
@@ -186,14 +219,14 @@ export function parseYouTubeUrl(rawInput: string | null | undefined): ParsedYouT
     };
   }
 
-  // 2. music.youtube.com
+  // 2. music.youtube.com -> route directly to standard SyrtisPlayer views
   if (host === 'music.youtube.com') {
     const watchId = parsed.searchParams.get('v')?.trim() || '';
     if (parsed.pathname === '/watch' && isValidYouTubeVideoId(watchId)) {
       return {
-        view: 'music',
+        view: 'watch',
         originalUrl,
-        canonicalUrl: buildYouTubeMusicUrl({ videoId: watchId }),
+        canonicalUrl: buildYouTubeWatchUrl(watchId, startSeconds),
         host,
         videoId: watchId,
         ...(startSeconds && startSeconds > 0 ? { startSeconds } : {}),
@@ -202,35 +235,11 @@ export function parseYouTubeUrl(rawInput: string | null | undefined): ParsedYouT
     const musicQuery = (parsed.searchParams.get('q') || '').replace(CONTROL_CHAR_RE, '').trim();
     if (parsed.pathname === '/search' && musicQuery) {
       return {
-        view: 'music',
+        view: 'search',
         originalUrl,
-        canonicalUrl: buildYouTubeMusicUrl({ query: musicQuery }),
+        canonicalUrl: buildYouTubeSearchUrl(musicQuery),
         host,
         query: musicQuery,
-      };
-    }
-    return {
-      view: 'music',
-      originalUrl,
-      canonicalUrl: buildYouTubeMusicUrl(),
-      host,
-    };
-  }
-
-  // 3. youtube.com / www.youtube.com / m.youtube.com
-  const pathLower = parsed.pathname.toLowerCase();
-
-  // /watch?v=ID
-  if (pathLower === '/watch' || pathLower === '/watch/') {
-    const v = parsed.searchParams.get('v')?.trim() || '';
-    if (isValidYouTubeVideoId(v)) {
-      return {
-        view: 'watch',
-        originalUrl,
-        canonicalUrl: buildYouTubeWatchUrl(v, startSeconds),
-        host,
-        videoId: v,
-        ...(startSeconds && startSeconds > 0 ? { startSeconds } : {}),
       };
     }
     return {
@@ -239,6 +248,91 @@ export function parseYouTubeUrl(rawInput: string | null | undefined): ParsedYouT
       canonicalUrl: buildYouTubeHomeUrl(),
       host,
     };
+  }
+
+  // 3. youtube.com / www.youtube.com / m.youtube.com
+  const pathLower = parsed.pathname.toLowerCase();
+
+  // /watch?v=ID(&list=PL...)
+  if (pathLower === '/watch' || pathLower === '/watch/') {
+    const v = parsed.searchParams.get('v')?.trim() || '';
+    const listParam = parsed.searchParams.get('list')?.trim() || '';
+    const validList = isValidYouTubePlaylistId(listParam) ? listParam : undefined;
+    if (isValidYouTubeVideoId(v)) {
+      return {
+        view: 'watch',
+        originalUrl,
+        canonicalUrl: buildYouTubeWatchUrl(v, startSeconds, validList),
+        host,
+        videoId: v,
+        ...(validList ? { playlistId: validList } : {}),
+        ...(startSeconds && startSeconds > 0 ? { startSeconds } : {}),
+      };
+    }
+    if (validList) {
+      return {
+        view: 'playlist',
+        originalUrl,
+        canonicalUrl: buildYouTubePlaylistUrl(validList),
+        host,
+        playlistId: validList,
+      };
+    }
+    return {
+      view: 'home',
+      originalUrl,
+      canonicalUrl: buildYouTubeHomeUrl(),
+      host,
+    };
+  }
+
+  // /playlist?list=ID
+  if (pathLower === '/playlist' || pathLower === '/playlist/') {
+    const listParam = parsed.searchParams.get('list')?.trim() || '';
+    if (isValidYouTubePlaylistId(listParam)) {
+      return {
+        view: 'playlist',
+        originalUrl,
+        canonicalUrl: buildYouTubePlaylistUrl(listParam),
+        host,
+        playlistId: listParam,
+      };
+    }
+  }
+
+  // /channel/UC...
+  if (segments[0]?.toLowerCase() === 'channel') {
+    const candidateChannelId = segments[1]?.trim() || '';
+    if (isValidYouTubeChannelId(candidateChannelId)) {
+      return {
+        view: 'channel',
+        originalUrl,
+        canonicalUrl: buildYouTubeChannelUrl(candidateChannelId),
+        host,
+        channelId: candidateChannelId,
+      };
+    }
+  }
+
+  // /feed/trending and /feed/library
+  if (segments[0]?.toLowerCase() === 'feed') {
+    const feedName = segments[1]?.toLowerCase();
+    if (feedName === 'trending' || feedName === 'explore') {
+      return {
+        view: 'trending',
+        originalUrl,
+        canonicalUrl: buildYouTubeTrendingUrl(),
+        host,
+      };
+    }
+    if (feedName === 'library') {
+      return {
+        view: 'library',
+        originalUrl,
+        canonicalUrl: buildYouTubeLibraryUrl(),
+        host,
+      };
+    }
   }
 
   // /shorts/ID
@@ -332,18 +426,24 @@ export function extractYouTubeVideoId(rawInput: string | null | undefined): stri
 
 export function getYouTubeTabTitle(parsed: ParsedYouTubeUrl, isJa: boolean): string {
   switch (parsed.view) {
+    case 'trending':
+      return isJa ? 'トレンド - SyrtisPlayer' : 'Trending - SyrtisPlayer';
     case 'watch':
       return parsed.videoId ? `SyrtisPlayer · ${parsed.videoId}` : 'SyrtisPlayer';
     case 'shorts':
       return parsed.videoId ? `SyrtisPlayer Shorts · ${parsed.videoId}` : 'SyrtisPlayer Shorts';
+    case 'channel':
+      return isJa ? 'チャンネル - SyrtisPlayer' : 'Channel - SyrtisPlayer';
+    case 'playlist':
+      return isJa ? 'プレイリスト - SyrtisPlayer' : 'Playlist - SyrtisPlayer';
+    case 'library':
+      return isJa ? 'ライブラリ - SyrtisPlayer' : 'Library - SyrtisPlayer';
     case 'search':
       return parsed.query
         ? `${parsed.query} - SyrtisPlayer`
         : isJa
           ? 'SyrtisPlayer 検索'
           : 'SyrtisPlayer Search';
-    case 'music':
-      return parsed.query ? `${parsed.query} - SyrtisPlayer Music` : 'SyrtisPlayer Music';
     case 'home':
     default:
       return 'SyrtisPlayer';

@@ -72,6 +72,7 @@ describe('youtubeRoutes API and metadata sanitization', () => {
     const appConfig = { ...loadConfig(), youtubeApiKey: undefined, ytdlpBinaryPath: '/nonexistent/yt-dlp' };
     const router = createYouTubeRouter({
       appConfig,
+      disableYoutubeJs: true,
       fetcher: async (url) => {
         if (url.includes('youtube.com/oembed')) {
           return {
@@ -139,6 +140,7 @@ describe('youtubeRoutes API and metadata sanitization', () => {
     const appConfig = { ...loadConfig(), youtubeApiKey: secretKey };
     const router = createYouTubeRouter({
       appConfig,
+      disableYoutubeJs: true,
       fetcher: async (url) => {
         assert.ok(url.includes(`key=${secretKey}`), 'Server must attach API key to outbound Google API request');
         if (url.includes('/youtube/v3/search')) {

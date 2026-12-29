@@ -60,6 +60,15 @@ export interface AppConfig {
   searxngTimeoutMs: number;
   youtubeApiKey: string | undefined;
   ytdlpBinaryPath: string | undefined;
+  youtubeJsTimeoutMs: number;
+  youtubeJsDefaultRegion: string;
+  youtubeJsTrendingTtlMs: number;
+  youtubeJsChannelTtlMs: number;
+  youtubeJsChannelVideosTtlMs: number;
+  youtubeJsSearchTtlMs: number;
+  youtubeJsRelatedTtlMs: number;
+  youtubeJsPlaylistTtlMs: number;
+  youtubeJsSuggestionsTtlMs: number;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -184,6 +193,21 @@ export function loadConfig(): AppConfig {
     searxngTimeoutMs: parsePositiveInt(process.env.SEARXNG_TIMEOUT_MS, 8_000),
     youtubeApiKey: process.env.YOUTUBE_API_KEY?.trim() || undefined,
     ytdlpBinaryPath: process.env.YTDLP_BINARY_PATH?.trim() || undefined,
+    youtubeJsTimeoutMs: parsePositiveInt(process.env.YOUTUBEJS_TIMEOUT_MS, 12_000),
+    youtubeJsDefaultRegion: (process.env.YOUTUBEJS_DEFAULT_REGION || 'JP').trim().toUpperCase(),
+    youtubeJsTrendingTtlMs: parsePositiveInt(process.env.YOUTUBEJS_TRENDING_TTL_MS, 30 * 60 * 1000),
+    youtubeJsChannelTtlMs: parsePositiveInt(process.env.YOUTUBEJS_CHANNEL_TTL_MS, 6 * 60 * 60 * 1000),
+    youtubeJsChannelVideosTtlMs: parsePositiveInt(
+      process.env.YOUTUBEJS_CHANNEL_VIDEOS_TTL_MS,
+      60 * 60 * 1000
+    ),
+    youtubeJsSearchTtlMs: parsePositiveInt(process.env.YOUTUBEJS_SEARCH_TTL_MS, 10 * 60 * 1000),
+    youtubeJsRelatedTtlMs: parsePositiveInt(process.env.YOUTUBEJS_RELATED_TTL_MS, 30 * 60 * 1000),
+    youtubeJsPlaylistTtlMs: parsePositiveInt(process.env.YOUTUBEJS_PLAYLIST_TTL_MS, 60 * 60 * 1000),
+    youtubeJsSuggestionsTtlMs: parsePositiveInt(
+      process.env.YOUTUBEJS_SUGGESTIONS_TTL_MS,
+      10 * 60 * 1000
+    ),
   };
 }
 

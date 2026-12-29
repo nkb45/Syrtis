@@ -15,8 +15,22 @@ import { extractRequestHost, isProxyOriginRequest } from '../vbrowserPlus/origin
 import { SlidingWindowRateLimiter } from '../vbrowserPlus/wispAuth.ts';
 import {
   buildYouTubeThumbnailUrl,
+  isValidYouTubeChannelId,
+  isValidYouTubePlaylistId,
   isValidYouTubeVideoId,
 } from '../../src/core/youtubeUtils.ts';
+import {
+  YouTubeJsError,
+  YouTubeJsService,
+  normalizeChannelSort,
+  normalizeChannelTab,
+  normalizeDurationFilter,
+  normalizeRegion,
+  normalizeSearchType,
+  normalizeSortFilter,
+  normalizeUploadDate,
+  type SyrtisVideo,
+} from '../services/youtubeJsService.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -52,11 +66,15 @@ export interface YouTubeVideoSummary {
   durationSeconds: number | null;
   viewCount: number | null;
   description: string;
+  channelId?: string | null;
+  channelThumbnail?: string | null;
+  viewCountText?: string | null;
   isShort?: boolean;
+  isLive?: boolean;
 }
 
 export interface YouTubeVideoDetail extends YouTubeVideoSummary {
-  metadataSource: 'data_api' | 'ytdlp' | 'oembed' | 'fallback';
+  metadataSource: 'youtubejs' | 'data_api' | 'ytdlp' | 'oembed' | 'fallback';
 }
 
 export type YouTubeStreamQuality = 'best' | '720p' | '480p' | '360p';
@@ -698,6 +716,8 @@ export interface YouTubeRouterDeps {
   ytdlpMediaRunner?: (binary: string, videoId: string) => Promise<Record<string, unknown> | null>;
   streamFetcher?: YouTubeStreamFetcher;
   dnsLookupFn?: DnsLookupAllFn;
+  youtubeJsService?: YouTubeJsService;
+  disableYoutubeJs?: boolean;
 }
 
 async function defaultYtdlpRunner(
@@ -747,6 +767,9 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
   const ytdlpRunner = deps.ytdlpRunner ?? defaultYtdlpRunner;
   const ytdlpMediaRunner = deps.ytdlpMediaRunner ?? defaultYtdlpMediaRunner;
   const streamFetcher = deps.streamFetcher ?? defaultStreamFetcher;
+  const ytJs = deps.disableYoutubeJs
+    ? null
+    : deps.youtubeJsService ?? new YouTubeJsService({ appConfig });
 
   const rateLimiter = new SlidingWindowRateLimiter({
     windowMs: 60_000,
@@ -827,22 +850,334 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
     return out;
   }
 
+  function sendYtJsError(res: express.Response, err: unknown, fallbackBody: Record<string, unknown>) {
+    if (err instanceof YouTubeJsError) {
+      res.status(err.status).json({
+        ok: false,
+        code: err.code,
+        ...fallbackBody,
+        error: err.message,
+      });
+      return;
+    }
+    res.status(502).json({
+      ok: false,
+      code: 'UPSTREAM_FAILED',
+      ...fallbackBody,
+      error: 'Unable to fetch data from YouTube.',
+    });
+  }
+
+  function syrtisVideoToSummary(v: SyrtisVideo): YouTubeVideoSummary {
+    return {
+      videoId: v.videoId,
+      title: v.title,
+      channelTitle: v.channelName || 'YouTube',
+      thumbnailUrl: v.thumbnail || buildYouTubeThumbnailUrl(v.videoId),
+      publishedAt: v.publishedAt,
+      durationSeconds: v.duration,
+      viewCount: v.viewCount,
+      description: v.description || '',
+      isShort: v.isShort,
+    };
+  }
+
   router.get('/status', requireSameOrigin, (_req, res) => {
     res.json({
       ok: true,
-      searchConfigured: Boolean(appConfig.youtubeApiKey),
+      searchConfigured: Boolean(ytJs || appConfig.youtubeApiKey),
+      youtubeJsReady: Boolean(ytJs),
       ytdlpAvailable: Boolean(resolveYtdlpBinary(appConfig)),
     });
+  });
+
+  router.get('/trending', requireSameOrigin, async (req, res) => {
+    const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
+    const category = typeof req.query.category === 'string' ? req.query.category : 'all';
+    const rawPage = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
+    const rawLimit = typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) : 24;
+    const page = Number.isInteger(rawPage) ? Math.min(20, Math.max(1, rawPage)) : 1;
+    const limit = Number.isInteger(rawLimit) ? Math.min(40, Math.max(1, rawLimit)) : 24;
+
+    if (!ytJs) {
+      res.status(503).json({
+        ok: false,
+        code: 'YOUTUBEJS_DISABLED',
+        region,
+        category,
+        categories: [],
+        page,
+        limit,
+        total: 0,
+        hasMore: false,
+        items: [],
+        error: 'YouTube.js service is disabled.',
+      });
+      return;
+    }
+
+    try {
+      const payload = await ytJs.getTrending({ region, category, page, limit });
+      res.json(payload);
+    } catch (err) {
+      logger.warn('youtube.trending_failed', { region, category });
+      sendYtJsError(res, err, {
+        region,
+        category,
+        categories: [],
+        page,
+        limit,
+        total: 0,
+        hasMore: false,
+        items: [],
+      });
+    }
+  });
+
+  router.get('/suggestions', requireSameOrigin, async (req, res) => {
+    const rawQ = typeof req.query.q === 'string' ? req.query.q : '';
+    const query = rawQ.replace(/[\x00-\x1f\x7f]/g, '').trim();
+    if (!query || query.length > MAX_QUERY_LENGTH) {
+      res.json({ ok: true, query: '', suggestions: [] });
+      return;
+    }
+    if (!ytJs) {
+      res.json({ ok: true, query, suggestions: [] });
+      return;
+    }
+    const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
+    try {
+      const payload = await ytJs.getSuggestions({ query, region });
+      res.json(payload);
+    } catch {
+      logger.warn('youtube.suggestions_failed', { queryLength: query.length });
+      res.json({ ok: true, query, suggestions: [] });
+    }
+  });
+
+  async function handleChannelRequest(req: express.Request, res: express.Response, rawId: string) {
+    if (!isValidYouTubeChannelId(rawId)) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_CHANNEL_ID',
+        channel: null,
+        error: 'Invalid YouTube channel ID.',
+      });
+      return;
+    }
+    if (!ytJs) {
+      res.status(503).json({
+        ok: false,
+        code: 'YOUTUBEJS_DISABLED',
+        channel: null,
+        error: 'YouTube.js service is disabled.',
+      });
+      return;
+    }
+    const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
+    try {
+      const payload = await ytJs.getChannel(rawId, region);
+      res.json(payload);
+    } catch (err) {
+      logger.warn('youtube.channel_failed', { channelId: rawId });
+      sendYtJsError(res, err, { channel: null });
+    }
+  }
+
+  router.get('/channel/:id', requireSameOrigin, async (req, res) => {
+    await handleChannelRequest(req, res, String(req.params.id || '').trim());
+  });
+
+  router.get('/channel', requireSameOrigin, async (req, res) => {
+    await handleChannelRequest(req, res, typeof req.query.id === 'string' ? req.query.id.trim() : '');
+  });
+
+  router.get('/channel/:id/videos', requireSameOrigin, async (req, res) => {
+    const channelId = String(req.params.id || '').trim();
+    if (!isValidYouTubeChannelId(channelId)) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_CHANNEL_ID',
+        channelId: '',
+        tab: 'videos',
+        sort: 'latest',
+        page: 1,
+        hasMore: false,
+        items: [],
+        error: 'Invalid YouTube channel ID.',
+      });
+      return;
+    }
+    if (!ytJs) {
+      res.status(503).json({
+        ok: false,
+        code: 'YOUTUBEJS_DISABLED',
+        channelId,
+        tab: 'videos',
+        sort: 'latest',
+        page: 1,
+        hasMore: false,
+        items: [],
+        error: 'YouTube.js service is disabled.',
+      });
+      return;
+    }
+    const tab = normalizeChannelTab(req.query.tab);
+    const sort = normalizeChannelSort(req.query.sort);
+    const rawPage = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
+    const page = Number.isInteger(rawPage) ? Math.min(10, Math.max(1, rawPage)) : 1;
+    const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
+
+    try {
+      const payload = await ytJs.getChannelVideos({ channelId, tab, sort, page, region });
+      res.json(payload);
+    } catch (err) {
+      logger.warn('youtube.channel_videos_failed', { channelId, tab, page });
+      sendYtJsError(res, err, { channelId, tab, sort, page, hasMore: false, items: [] });
+    }
+  });
+
+  router.get('/channel/:id/playlists', requireSameOrigin, async (req, res) => {
+    const channelId = String(req.params.id || '').trim();
+    if (!isValidYouTubeChannelId(channelId)) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_CHANNEL_ID',
+        channelId: '',
+        page: 1,
+        hasMore: false,
+        items: [],
+        error: 'Invalid YouTube channel ID.',
+      });
+      return;
+    }
+    if (!ytJs) {
+      res.status(503).json({
+        ok: false,
+        code: 'YOUTUBEJS_DISABLED',
+        channelId,
+        page: 1,
+        hasMore: false,
+        items: [],
+        error: 'YouTube.js service is disabled.',
+      });
+      return;
+    }
+    const rawPage = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
+    const page = Number.isInteger(rawPage) ? Math.min(10, Math.max(1, rawPage)) : 1;
+    const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
+
+    try {
+      const payload = await ytJs.getChannelPlaylists({ channelId, page, region });
+      res.json(payload);
+    } catch (err) {
+      logger.warn('youtube.channel_playlists_failed', { channelId, page });
+      sendYtJsError(res, err, { channelId, page, hasMore: false, items: [] });
+    }
+  });
+
+  async function handleRelatedRequest(req: express.Request, res: express.Response, videoId: string) {
+    if (!isValidYouTubeVideoId(videoId)) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_VIDEO_ID',
+        videoId: '',
+        page: 1,
+        hasMore: false,
+        items: [],
+        sameChannelItems: [],
+        error: 'Invalid YouTube video ID.',
+      });
+      return;
+    }
+    if (!ytJs) {
+      res.status(503).json({
+        ok: false,
+        code: 'YOUTUBEJS_DISABLED',
+        videoId,
+        page: 1,
+        hasMore: false,
+        items: [],
+        sameChannelItems: [],
+        error: 'YouTube.js service is disabled.',
+      });
+      return;
+    }
+    const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
+    try {
+      const payload = await ytJs.getRelated(videoId, region);
+      res.json(payload);
+    } catch (err) {
+      logger.warn('youtube.related_failed', { videoId });
+      sendYtJsError(res, err, {
+        videoId,
+        page: 1,
+        hasMore: false,
+        items: [],
+        sameChannelItems: [],
+      });
+    }
+  }
+
+  router.get('/related/:videoId', requireSameOrigin, async (req, res) => {
+    await handleRelatedRequest(req, res, String(req.params.videoId || '').trim());
+  });
+
+  router.get('/related', requireSameOrigin, async (req, res) => {
+    await handleRelatedRequest(req, res, typeof req.query.id === 'string' ? req.query.id.trim() : '');
+  });
+
+  router.get('/playlist/:id', requireSameOrigin, async (req, res) => {
+    const playlistId = String(req.params.id || '').trim();
+    if (!isValidYouTubePlaylistId(playlistId)) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_PLAYLIST_ID',
+        playlist: null,
+        page: 1,
+        hasMore: false,
+        items: [],
+        error: 'Invalid YouTube playlist ID.',
+      });
+      return;
+    }
+    if (!ytJs) {
+      res.status(503).json({
+        ok: false,
+        code: 'YOUTUBEJS_DISABLED',
+        playlist: null,
+        page: 1,
+        hasMore: false,
+        items: [],
+        error: 'YouTube.js service is disabled.',
+      });
+      return;
+    }
+    const rawPage = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
+    const page = Number.isInteger(rawPage) ? Math.min(10, Math.max(1, rawPage)) : 1;
+    const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
+
+    try {
+      const payload = await ytJs.getPlaylist({ playlistId, page, region });
+      res.json(payload);
+    } catch (err) {
+      logger.warn('youtube.playlist_failed', { playlistId, page });
+      sendYtJsError(res, err, { playlist: null, page, hasMore: false, items: [] });
+    }
   });
 
   router.get('/search', requireSameOrigin, async (req, res) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q : '';
     const query = rawQ.replace(/[\x00-\x1f\x7f]/g, '').trim();
+    const anyConfigured = Boolean(ytJs || appConfig.youtubeApiKey);
     if (!query) {
       res.status(400).json({
         ok: false,
-        configured: Boolean(appConfig.youtubeApiKey),
+        configured: anyConfigured,
         query: '',
+        videos: [],
+        channels: [],
+        playlists: [],
         items: [],
         nextPageToken: null,
         prevPageToken: null,
@@ -853,8 +1188,11 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
     if (query.length > MAX_QUERY_LENGTH) {
       res.status(400).json({
         ok: false,
-        configured: Boolean(appConfig.youtubeApiKey),
+        configured: anyConfigured,
         query: '',
+        videos: [],
+        channels: [],
+        playlists: [],
         items: [],
         nextPageToken: null,
         prevPageToken: null,
@@ -863,12 +1201,68 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       return;
     }
 
+    const rawPageToken =
+      typeof req.query.pageToken === 'string' ? req.query.pageToken.trim() : '';
+    const pageToken = /^[a-zA-Z0-9_-]{1,64}$/.test(rawPageToken) ? rawPageToken : '';
+    const rawPage = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
+    const page = Number.isInteger(rawPage) ? Math.min(10, Math.max(1, rawPage)) : 1;
+
+    // 1. Primary engine: YouTube.js (requires no API key)
+    if (ytJs && !pageToken) {
+      const type = normalizeSearchType(req.query.type);
+      const uploadDate = normalizeUploadDate(req.query.uploadDate);
+      const duration = normalizeDurationFilter(req.query.duration);
+      const sort = normalizeSortFilter(req.query.sort);
+      const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
+      try {
+        const result = await ytJs.search({
+          query,
+          type,
+          uploadDate,
+          duration,
+          sort,
+          page,
+          region,
+        });
+        res.json({
+          ...result,
+          items: result.videos.map(syrtisVideoToSummary),
+          nextPageToken: null,
+          prevPageToken: null,
+        });
+        return;
+      } catch (err) {
+        logger.warn('youtube.search_youtubejs_failed', { queryLength: query.length, page });
+        if (!appConfig.youtubeApiKey) {
+          sendYtJsError(res, err, {
+            configured: true,
+            source: 'youtubejs',
+            query,
+            page,
+            estimatedResults: null,
+            hasMore: false,
+            videos: [],
+            channels: [],
+            playlists: [],
+            items: [],
+            nextPageToken: null,
+            prevPageToken: null,
+          });
+          return;
+        }
+      }
+    }
+
+    // 2. Fallback: Official YouTube Data API v3 (only when YOUTUBE_API_KEY is configured)
     const apiKey = appConfig.youtubeApiKey;
     if (!apiKey) {
       res.json({
         ok: true,
         configured: false,
         query,
+        videos: [],
+        channels: [],
+        playlists: [],
         items: [],
         nextPageToken: null,
         prevPageToken: null,
@@ -876,9 +1270,6 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       return;
     }
 
-    const rawPageToken =
-      typeof req.query.pageToken === 'string' ? req.query.pageToken.trim() : '';
-    const pageToken = /^[a-zA-Z0-9_-]{1,64}$/.test(rawPageToken) ? rawPageToken : '';
     const rawMax =
       typeof req.query.maxResults === 'string' ? Number.parseInt(req.query.maxResults, 10) : 16;
     const maxResults = Number.isInteger(rawMax) ? Math.min(25, Math.max(1, rawMax)) : 16;
@@ -915,8 +1306,12 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
         res.status(502).json({
           ok: false,
           configured: true,
+          source: 'data_api',
           query,
           items: [],
+          videos: [],
+          channels: [],
+          playlists: [],
           nextPageToken: null,
           prevPageToken: null,
           error: 'YouTube Data API search request failed.',
@@ -938,7 +1333,6 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
         }
       }
 
-      // Enrich with duration and view count via videos endpoint when available
       let details = new Map<string, YouTubeVideoSummary>();
       try {
         details = await fetchVideosDetails(ids, apiKey);
@@ -976,7 +1370,27 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       const payload = {
         ok: true,
         configured: true,
+        source: 'data_api' as const,
         query,
+        page: 1,
+        hasMore: Boolean(data.nextPageToken),
+        videos: items.map((item) => ({
+          videoId: item.videoId,
+          title: item.title,
+          description: item.description || null,
+          thumbnail: item.thumbnailUrl,
+          channelId: null,
+          channelName: item.channelTitle,
+          channelThumbnail: null,
+          viewCount: item.viewCount,
+          publishedAt: item.publishedAt,
+          duration: item.durationSeconds,
+          isShort: Boolean(item.isShort),
+          isLive: false,
+          source: 'data_api' as const,
+        })),
+        channels: [],
+        playlists: [],
         items,
         nextPageToken: typeof data.nextPageToken === 'string' ? data.nextPageToken : null,
         prevPageToken: typeof data.prevPageToken === 'string' ? data.prevPageToken : null,
@@ -988,8 +1402,12 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       res.status(502).json({
         ok: false,
         configured: true,
+        source: 'data_api',
         query,
         items: [],
+        videos: [],
+        channels: [],
+        playlists: [],
         nextPageToken: null,
         prevPageToken: null,
         error: 'Unable to reach YouTube Data API.',
@@ -1011,6 +1429,27 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
     if (cached) {
       res.json({ ok: true, video: cached });
       return;
+    }
+
+    // 0. Prefer YouTube.js (no API key needed; also warms related videos cache)
+    if (ytJs) {
+      try {
+        const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
+        const { video } = await ytJs.getVideoInfoAndRelated(rawId, region);
+        const detail = {
+          ...syrtisVideoToSummary(video),
+          channelId: video.channelId,
+          channelThumbnail: video.channelThumbnail,
+          viewCountText: video.viewCountText,
+          isLive: video.isLive,
+          metadataSource: 'youtubejs' as const,
+        };
+        setCached(videoCache, rawId, detail, VIDEO_CACHE_TTL_MS);
+        res.json({ ok: true, video: detail });
+        return;
+      } catch {
+        logger.warn('youtube.video_youtubejs_failed', { videoId: rawId });
+      }
     }
 
     // 1. Prefer official YouTube Data API v3 when YOUTUBE_API_KEY is configured
