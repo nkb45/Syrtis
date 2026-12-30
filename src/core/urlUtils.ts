@@ -122,6 +122,12 @@ export function buildSearchUrl(
   return `${SEARCH_URL_PREFIX}?${params.toString()}`;
 }
 
+export function buildYahooSearchUrl(query: string): string {
+  const params = new URLSearchParams();
+  params.set('p', query.trim());
+  return `https://search.yahoo.co.jp/search?${params.toString()}`;
+}
+
 export function isSearchUrl(raw: string | null | undefined): boolean {
   if (!raw) return false;
   return raw.startsWith(`${SEARCH_URL_PREFIX}?`) || raw === SEARCH_URL_PREFIX;

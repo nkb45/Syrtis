@@ -1,5 +1,11 @@
-import { ArrowUpRight, Check, Play, RotateCcw, ShieldAlert } from 'lucide-react';
+import { ArrowUpRight, Check, Compass, Play, RotateCcw, Search, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  type SearchProvider,
+  useDefaultProxyMode,
+  useIframeModeEnabled,
+  useSearchProvider,
+} from '../core/appPrefs';
 import {
   bindingFromKeyboardEvent,
   DEFAULT_PANIC_CONFIG,
@@ -11,6 +17,7 @@ import {
   savePanicConfig,
 } from '../core/panicKey';
 import { type SyrTubeTheme, useSyrTubeTheme } from '../core/syrTubeTheme';
+import type { ProxyMode } from '../core/types';
 import { type UiLang, useUiLang } from '../core/uiLang';
 import {
   HOME_WALLPAPERS,
@@ -24,7 +31,17 @@ const COPY = {
   en: {
     subtitle: 'Settings',
     description:
-      'Customize your SyrTube appearance and Panic Key shortcut. Changes are saved automatically in this browser.',
+      'Customize search, browsing modes, SyrTube appearance, and your Panic Key shortcut. Changes are saved automatically in this browser.',
+    searchSectionTitle: 'Search engine',
+    searchSyrtisName: 'Syrtis Search',
+    searchYahooName: 'Yahoo! Search',
+    searchHint: 'Used when you enter a search query in the home or address bar.',
+    modeSectionTitle: 'Browsing mode',
+    defaultModeLabel: 'Default mode',
+    iframeToggleTitle: 'Enable Iframe mode',
+    iframeToggleHint:
+      'Direct iframe without proxy routing. Sites that block embedding (X-Frame-Options / CSP) cannot be displayed.',
+    iframeDisabledTag: 'Enable above',
     themeSectionTitle: 'SyrTube theme',
     themeSyrtisName: 'Syrtis',
     themeSyrtisDesc: 'Frosted glass over wallpaper',
@@ -48,7 +65,17 @@ const COPY = {
   ja: {
     subtitle: '設定',
     description:
-      'SyrTube のテーマやパニックキーのショートカットを設定できます。変更はこのブラウザに自動保存されます。',
+      '検索エンジン、デフォルトモード、Iframe モード、SyrTube テーマ、パニックキーを設定できます。変更はこのブラウザに自動保存されます。',
+    searchSectionTitle: '検索エンジン',
+    searchSyrtisName: 'Syrtis 検索',
+    searchYahooName: 'Yahoo! 検索',
+    searchHint: 'ホームやアドレスバーで検索ワードを入力したときに使用します。',
+    modeSectionTitle: 'ブラウザモード',
+    defaultModeLabel: 'デフォルトモード',
+    iframeToggleTitle: 'Iframe モードを有効にする',
+    iframeToggleHint:
+      'プロキシを通さず通常の iframe で表示します。埋め込みを拒否するサイト（X-Frame-Options / CSP）は表示できません。',
+    iframeDisabledTag: '上で有効化',
     themeSectionTitle: 'SyrTube テーマ',
     themeSyrtisName: 'Syrtis',
     themeSyrtisDesc: '壁紙が透けるすりガラス調',
@@ -71,9 +98,20 @@ const COPY = {
   },
 } as const;
 
+const DEFAULT_MODE_OPTIONS: Array<{ id: ProxyMode; label: string; dotClass: string }> = [
+  { id: 'browser', label: 'SyrEngine', dotClass: 'bg-sky-300/90' },
+  { id: 'browser_plus', label: 'SyrScram', dotClass: 'bg-violet-300/90' },
+  { id: 'headless', label: 'Headless', dotClass: 'bg-emerald-300/90' },
+  { id: 'html', label: 'HTML', dotClass: 'bg-white/90' },
+  { id: 'iframe', label: 'Iframe', dotClass: 'bg-amber-300/90' },
+];
+
 export function SettingsPage() {
   const [lang, setLang] = useUiLang();
   const [syrTubeTheme, setSyrTubeTheme] = useSyrTubeTheme();
+  const [searchProvider, setSearchProvider] = useSearchProvider();
+  const [iframeModeEnabled, setIframeModeEnabled] = useIframeModeEnabled();
+  const [defaultProxyMode, setDefaultProxyMode] = useDefaultProxyMode();
   const isJa = lang === 'ja';
   const t = COPY[lang];
 
@@ -135,6 +173,32 @@ export function SettingsPage() {
       flashSaved();
     },
     [flashSaved, setSyrTubeTheme]
+  );
+
+  const handleSearchProviderChange = useCallback(
+    (next: SearchProvider) => {
+      setSearchProvider(next);
+      flashSaved();
+    },
+    [flashSaved, setSearchProvider]
+  );
+
+  const handleToggleIframeMode = useCallback(() => {
+    const next = !iframeModeEnabled;
+    setIframeModeEnabled(next);
+    if (!next && defaultProxyMode === 'iframe') {
+      setDefaultProxyMode('browser');
+    }
+    flashSaved();
+  }, [defaultProxyMode, flashSaved, iframeModeEnabled, setDefaultProxyMode, setIframeModeEnabled]);
+
+  const handleDefaultModeChange = useCallback(
+    (next: ProxyMode) => {
+      if (next === 'iframe' && !iframeModeEnabled) return;
+      setDefaultProxyMode(next);
+      flashSaved();
+    },
+    [flashSaved, iframeModeEnabled, setDefaultProxyMode]
   );
 
   const commitRedirectUrl = useCallback(() => {
@@ -232,6 +296,129 @@ export function SettingsPage() {
 
         <div className="space-y-3.5 px-5 py-4.5">
           <p className="text-[11.5px] leading-relaxed text-white/70">{t.description}</p>
+
+          <section className="space-y-2.5 rounded-xl border border-white/10 bg-black/24 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-white/80">
+                <Search className="h-3.5 w-3.5 text-white/75" aria-hidden="true" />
+                <span>{t.searchSectionTitle}</span>
+              </div>
+              <span className="text-[10.5px] text-white/50">
+                {searchProvider === 'yahoo' ? t.searchYahooName : t.searchSyrtisName}
+              </span>
+            </div>
+            <div
+              role="group"
+              aria-label={t.searchSectionTitle}
+              className="grid grid-cols-2 gap-1 rounded-lg bg-white/[0.06] p-1 ring-1 ring-white/[0.10]"
+            >
+              {(
+                [
+                  { id: 'syrtis' as const, label: t.searchSyrtisName },
+                  { id: 'yahoo' as const, label: t.searchYahooName },
+                ]
+              ).map((option) => {
+                const active = searchProvider === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handleSearchProviderChange(option.id)}
+                    className={`cursor-pointer rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 ${
+                      active
+                        ? 'bg-white/[0.18] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                        : 'text-white/60 hover:text-white'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[10px] leading-relaxed text-white/50">{t.searchHint}</p>
+          </section>
+
+          <section className="space-y-3 rounded-xl border border-white/10 bg-black/24 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-white/80">
+                <Compass className="h-3.5 w-3.5 text-white/75" aria-hidden="true" />
+                <span>{t.modeSectionTitle}</span>
+              </div>
+              <span className="text-[10.5px] text-white/50">
+                {DEFAULT_MODE_OPTIONS.find((opt) => opt.id === defaultProxyMode)?.label ?? 'SyrEngine'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              aria-pressed={iframeModeEnabled}
+              onClick={handleToggleIframeMode}
+              className="flex w-full cursor-pointer items-center justify-between rounded-lg bg-white/[0.05] px-2.5 py-2 text-[11px] text-white/85 ring-1 ring-white/[0.08] transition-colors hover:bg-white/[0.10] hover:text-white"
+            >
+              <span>{t.iframeToggleTitle}</span>
+              <span
+                className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-medium ring-1 ${
+                  iframeModeEnabled
+                    ? 'bg-white/[0.20] text-white ring-white/30'
+                    : 'bg-white/[0.04] text-white/50 ring-white/[0.10]'
+                }`}
+              >
+                {iframeModeEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
+            <p className="-mt-1.5 text-[10px] leading-relaxed text-white/50">{t.iframeToggleHint}</p>
+
+            <div>
+              <span className="mb-1.5 block text-[10.5px] font-medium text-white/70">
+                {t.defaultModeLabel}
+              </span>
+              <div
+                role="radiogroup"
+                aria-label={t.defaultModeLabel}
+                className="grid grid-cols-2 gap-1.5"
+              >
+                {DEFAULT_MODE_OPTIONS.map((option) => {
+                  const locked = option.id === 'iframe' && !iframeModeEnabled;
+                  const active = defaultProxyMode === option.id && !locked;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={locked}
+                      onClick={() => handleDefaultModeChange(option.id)}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 ${
+                        locked
+                          ? 'cursor-not-allowed border-white/[0.06] bg-white/[0.02] text-white/35'
+                          : active
+                            ? 'cursor-pointer border-white/40 bg-white/[0.14] font-medium text-white'
+                            : 'cursor-pointer border-white/[0.10] bg-white/[0.03] text-white/70 hover:border-white/25 hover:bg-white/[0.07] hover:text-white'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className={`h-2 w-2 shrink-0 rounded-full ${
+                            locked ? 'bg-white/20' : option.dotClass
+                          }`}
+                        />
+                        <span className="truncate">{option.label}</span>
+                      </span>
+                      {locked ? (
+                        <span className="shrink-0 text-[9.5px] text-white/35">
+                          {t.iframeDisabledTag}
+                        </span>
+                      ) : active ? (
+                        <Check className="h-3 w-3 shrink-0 text-white/90" aria-hidden="true" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
 
           <section className="space-y-3 rounded-xl border border-white/10 bg-black/24 p-3.5">
             <div className="flex items-center justify-between gap-2">

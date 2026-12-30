@@ -64,6 +64,7 @@ interface AddressToolbarProps {
   translucentChrome?: boolean;
   onToggleTranslucentChrome?: (enabled: boolean) => void;
   vbrowserPlusConfig?: VBrowserPlusConfig | null;
+  iframeModeEnabled?: boolean;
 }
 
 const iconButtonClass =
@@ -113,6 +114,7 @@ export function AddressToolbar({
   translucentChrome,
   onToggleTranslucentChrome,
   vbrowserPlusConfig,
+  iframeModeEnabled = false,
 }: AddressToolbarProps) {
   const [lang] = useUiLang();
   const isJa = lang === 'ja';
@@ -127,13 +129,17 @@ export function AddressToolbar({
       ? `Headless ${engineLabel} isolated session`
       : mode === 'browser_plus'
         ? 'SyrScram Scramjet separate-origin session'
-        : mode === 'browser'
-          ? 'SyrEngine isolated encrypted session'
-          : session.status === 'ready'
-            ? 'HTML encrypted session — click to rotate key'
-            : session.status === 'error'
-              ? session.error || 'Connection error — click to retry'
-              : 'Connecting...';
+        : mode === 'iframe'
+          ? isJa
+            ? '通常 Iframe モード（プロキシなし）'
+            : 'Plain Iframe mode (direct embed)'
+          : mode === 'browser'
+            ? 'SyrEngine isolated encrypted session'
+            : session.status === 'ready'
+              ? 'HTML encrypted session — click to rotate key'
+              : session.status === 'error'
+                ? session.error || 'Connection error — click to retry'
+                : 'Connecting...';
 
   const urlBarFocusClass = 'focus-within:border-white/40 focus-within:bg-black/50';
 
@@ -299,6 +305,7 @@ export function AddressToolbar({
         translucentChrome={translucentChrome}
         onToggleTranslucentChrome={onToggleTranslucentChrome}
         vbrowserPlusConfig={vbrowserPlusConfig}
+        iframeModeEnabled={iframeModeEnabled}
       />
 
       {isLoading && (

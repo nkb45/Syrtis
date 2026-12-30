@@ -97,6 +97,7 @@ interface ProxyViewportProps {
   onGoHome?: () => void;
   panicShortcutLabel?: string | null;
   onCheckPanicKey?: (ev: PanicKeyEventLike, isEditableTarget: boolean) => boolean;
+  iframeModeEnabled?: boolean;
 }
 
 const SYRTIS_LOGO_SRC = '/assets/syrtis-logo.png';
@@ -155,6 +156,7 @@ export function ProxyViewport({
   onGoHome,
   panicShortcutLabel,
   onCheckPanicKey,
+  iframeModeEnabled = false,
 }: ProxyViewportProps) {
   const [lang] = useUiLang();
   const isJa = lang === 'ja';
@@ -346,7 +348,10 @@ export function ProxyViewport({
               return (
                 <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 pl-0.5 text-[10px]">
                   <div role="group" aria-label="Home proxy mode" className="flex items-center gap-2">
-                    {(['browser', 'browser_plus', 'headless', 'html'] as const).map((m) => {
+                    {(iframeModeEnabled
+                      ? (['browser', 'browser_plus', 'headless', 'html', 'iframe'] as const)
+                      : (['browser', 'browser_plus', 'headless', 'html'] as const)
+                    ).map((m) => {
                       const active = mode === m;
                       const label =
                         m === 'browser'
@@ -355,7 +360,9 @@ export function ProxyViewport({
                             ? 'SyrScram'
                             : m === 'headless'
                               ? 'Headless'
-                              : 'HTML';
+                              : m === 'iframe'
+                                ? 'Iframe'
+                                : 'HTML';
                       const vbpDisabledNotice =
                         m === 'browser_plus' &&
                         vbrowserPlusConfig &&
@@ -640,6 +647,26 @@ export function ProxyViewport({
 
         if (tab.proxyMode === 'browser_plus') {
           return null;
+        }
+
+        if (tab.proxyMode === 'iframe') {
+          return (
+            <iframe
+              key={`iframe-${tab.id}`}
+              name="syrtis-iframe-viewport"
+              ref={(el) => {
+                registerTabIframe(tab.id, el);
+              }}
+              src={tab.proxySrc}
+              title={`Iframe: ${tab.title}`}
+              sandbox="allow-forms allow-scripts allow-downloads allow-same-origin allow-popups"
+              referrerPolicy="no-referrer"
+              onLoad={() => {
+                onIframeLoad?.(tab.id);
+              }}
+              className={`h-full w-full flex-1 border-0 bg-white ${isActive ? 'block' : 'hidden'}`}
+            />
+          );
         }
 
         return (

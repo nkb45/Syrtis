@@ -61,8 +61,17 @@ import {
   toggleBookmark,
   updateLatestHistoryTitle,
 } from './core/libraryDb';
+import {
+  getEffectiveDefaultMode,
+  loadSavedDefaultProxyMode,
+  loadSavedIframeModeEnabled,
+  useDefaultProxyMode,
+  useIframeModeEnabled,
+  useSearchProvider,
+} from './core/appPrefs';
 import type { BookmarkItem, HistoryItem, ProxyMode } from './core/types';
 import {
+  buildYahooSearchUrl,
   isSearchUrl,
   normalizeAndValidateClientUrl,
   parseSearchUrl,
@@ -104,7 +113,17 @@ export default function App() {
   const browser = useHorizonBrowser({
     onInterceptUrl: (tabId, rawUrl, opts) => interceptYouTubeRef.current(tabId, rawUrl, opts),
   });
-  const [mode, setMode] = useState<ProxyMode>('browser');
+  const [searchProvider] = useSearchProvider();
+  const [iframeModeEnabled] = useIframeModeEnabled();
+  const [defaultProxyMode] = useDefaultProxyMode();
+  const [mode, setMode] = useState<ProxyMode>(() =>
+    getEffectiveDefaultMode(loadSavedDefaultProxyMode(), loadSavedIframeModeEnabled())
+  );
+  useEffect(() => {
+    if (mode === 'iframe' && !iframeModeEnabled) {
+      setMode(getEffectiveDefaultMode(defaultProxyMode, false));
+    }
+  }, [defaultProxyMode, iframeModeEnabled, mode]);
   const [translucentChrome, setTranslucentChrome] = useState<boolean>(() =>
     loadSavedTranslucentChrome()
   );
@@ -635,6 +654,37 @@ export default function App() {
         return;
       }
 
+      if (activeMode === 'iframe') {
+        if (!iframeModeEnabled) {
+          browser.applyExternalTabError(
+            tabId,
+            isJa
+              ? 'Iframe モードは無効です。/settings から有効化してください。'
+              : 'Iframe mode is disabled. Enable it in /settings.'
+          );
+          return;
+        }
+        if (headlessTabMapRef.current[tabId]) {
+          closeOrReleaseHeadlessTab(tabId);
+        }
+        const directUrl = options.cacheBuster
+          ? (() => {
+              try {
+                const u = new URL(validation.normalizedUrl);
+                u.searchParams.set('_syrtis_r', String(options.cacheBuster));
+                return u.toString();
+              } catch {
+                return validation.normalizedUrl;
+              }
+            })()
+          : validation.normalizedUrl;
+        browser.applyExternalNavigation(tabId, validation.normalizedUrl, directUrl, 'iframe', {
+          pushHistory: options.pushHistory,
+          nextHistoryIndex: options.nextHistoryIndex,
+        });
+        return;
+      }
+
       if (activeMode === 'headless') {
         const targetEngine = options.targetEngine ?? headlessTabEnginesRef.current[tabId] ?? hEngineRef.current;
         const attemptHeadlessNav = async (allowRetry: boolean): Promise<void> => {
@@ -758,7 +808,9 @@ export default function App() {
       ensureHeadlessSession,
       ensureHeadlessTabFor,
       ensureVBrowserPlusSession,
+      iframeModeEnabled,
       initVBrowserSession,
+      isJa,
       mode,
       openBuiltInYouTube,
     ]
@@ -871,6 +923,9 @@ export default function App() {
   // Switch proxy mode — and immediately reload the currently open site in the new mode
   const handleModeChange = useCallback(
     (nextMode: ProxyMode) => {
+      if (nextMode === 'iframe' && !iframeModeEnabled) {
+        return;
+      }
       setMode(nextMode);
       if (nextMode === 'html' && browser.session.status === 'error') {
         browser.triggerKeyExchange();
@@ -909,6 +964,7 @@ export default function App() {
       activeTab.proxySrc,
       browser,
       closeOrReleaseHeadlessTab,
+      iframeModeEnabled,
       navigateUnified,
       refreshHeadlessStatus,
       refreshVBrowserPlusConfig,
@@ -1157,6 +1213,9 @@ export default function App() {
       setVpCookieCount(0);
       return;
     }
+    if (mode === 'iframe') {
+      return;
+    }
     if (!vSessionId) return;
     const ok = await clearBrowserSessionCookies(vSessionId);
     if (ok) setVCookieCount(0);
@@ -1346,16 +1405,26 @@ export default function App() {
         browser.applyExternalTabError(activeTab.id, resolved.reason);
         return;
       }
-      const targetMode = overrideMode ?? mode;
-      if (overrideMode) {
-        setMode(overrideMode);
+      const nextOverride =
+        overrideMode === 'iframe' && !iframeModeEnabled ? undefined : overrideMode;
+      const targetMode =
+        nextOverride ??
+        (mode === 'iframe' && !iframeModeEnabled
+          ? getEffectiveDefaultMode(defaultProxyMode, false)
+          : mode);
+      if (nextOverride) {
+        setMode(nextOverride);
       }
-      void navigateUnified(activeTab.id, resolved.normalizedUrl, {
+      const destinationUrl =
+        resolved.isSearch && searchProvider === 'yahoo' && !isSearchUrl(raw.trim())
+          ? buildYahooSearchUrl(resolved.query)
+          : resolved.normalizedUrl;
+      void navigateUnified(activeTab.id, destinationUrl, {
         targetMode,
         pushHistory: true,
       });
     },
-    [activeTab.id, browser, mode, navigateUnified]
+    [activeTab.id, browser, defaultProxyMode, iframeModeEnabled, mode, navigateUnified, searchProvider]
   );
 
   const handleSearchNavigate = useCallback(
@@ -1454,7 +1523,9 @@ export default function App() {
         ? !hInitializing
         : mode === 'browser_plus'
           ? !vpInitializing && (vpConfig ? vpConfig.available : true)
-          : !vInitializing;
+          : mode === 'iframe'
+            ? iframeModeEnabled
+            : !vInitializing;
   const sessionError =
     mode === 'html'
       ? browser.session.status === 'error'
@@ -1464,7 +1535,9 @@ export default function App() {
         ? hError
         : mode === 'browser_plus'
           ? vpError || (vpConfig && !vpConfig.available ? vpConfig.unavailableReason : null)
-          : vError;
+          : mode === 'iframe'
+            ? null
+            : vError;
   const statusMessage =
     mode === 'html' && browser.session.status !== 'ready'
       ? browser.session.status === 'error'
@@ -1492,13 +1565,17 @@ export default function App() {
       ? hCookieCount
       : mode === 'browser_plus'
         ? vpCookieCount
-        : vCookieCount;
+        : mode === 'iframe'
+          ? 0
+          : vCookieCount;
   const activeCanClearCookies =
     mode === 'headless'
       ? Boolean(hSessionId && hCookieCount > 0)
       : mode === 'browser_plus'
         ? Boolean(vpActivated && vpCookieCount > 0)
-        : Boolean(vSessionId && vCookieCount > 0);
+        : mode === 'iframe'
+          ? false
+          : Boolean(vSessionId && vCookieCount > 0);
   const effectiveCanGoBack =
     activeTab.proxySrc !== 'search' &&
     activeTab.proxySrc !== 'youtube' &&
@@ -1530,6 +1607,7 @@ export default function App() {
     !isSearchActive &&
     !isYouTubeActive &&
     (activeTab.proxyMode === 'browser_plus' ||
+      activeTab.proxyMode === 'iframe' ||
       (activeTab.proxyMode === 'headless' && hRenderMode === 'screenshot' && activeCanScreenshot));
   const isSolidChrome = !isHome && (!translucentChrome || modeForcesSolidChrome);
   const useChromeTopInset = !isSolidChrome;
@@ -1959,6 +2037,7 @@ export default function App() {
                 saveTranslucentChrome(enabled);
               }}
               vbrowserPlusConfig={vpConfig}
+              iframeModeEnabled={iframeModeEnabled}
             />
           </div>
         </div>
@@ -2027,6 +2106,7 @@ export default function App() {
             onGoHome={handleGoHome}
             panicShortcutLabel={panicConfig.enabled ? formatPanicBinding(panicConfig.binding) : null}
             onCheckPanicKey={checkAndTriggerPanicKey}
+            iframeModeEnabled={iframeModeEnabled}
           />
           <SideDrawer
             isOpen={isDrawerOpen}

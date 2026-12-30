@@ -24,12 +24,17 @@ import type { HomeWallpaper } from '../core/wallpapers';
 import { PWAInstallButton } from './PWAInstallButton';
 import type { AppMode } from './TabStrip';
 
-const MODE_OPTIONS: Array<{ id: AppMode; label: string; dotClass: string }> = [
+const BASE_MODE_OPTIONS: Array<{ id: AppMode; label: string; dotClass: string }> = [
   { id: 'browser', label: 'SyrEngine', dotClass: 'bg-sky-300/90' },
   { id: 'browser_plus', label: 'SyrScram', dotClass: 'bg-violet-300/90' },
   { id: 'headless', label: 'Headless', dotClass: 'bg-emerald-300/90' },
   { id: 'html', label: 'HTML', dotClass: 'bg-white/90' },
 ];
+const IFRAME_MODE_OPTION: { id: AppMode; label: string; dotClass: string } = {
+  id: 'iframe',
+  label: 'Iframe',
+  dotClass: 'bg-amber-300/90',
+};
 
 interface SettingsPopoverProps {
   mode: AppMode;
@@ -54,6 +59,7 @@ interface SettingsPopoverProps {
   translucentChrome?: boolean;
   onToggleTranslucentChrome?: (enabled: boolean) => void;
   vbrowserPlusConfig?: VBrowserPlusConfig | null;
+  iframeModeEnabled?: boolean;
 }
 
 const CLOSE_ANIMATION_MS = 150;
@@ -81,6 +87,7 @@ export function SettingsPopover({
   translucentChrome = true,
   onToggleTranslucentChrome,
   vbrowserPlusConfig = null,
+  iframeModeEnabled = false,
 }: SettingsPopoverProps) {
   const [lang, setLang] = useUiLang();
   const isJa = lang === 'ja';
@@ -257,8 +264,11 @@ export function SettingsPopover({
               {isJa ? 'モード' : 'Mode'}
             </div>
             {(() => {
+              const modeOptions = iframeModeEnabled
+                ? [...BASE_MODE_OPTIONS, IFRAME_MODE_OPTION]
+                : BASE_MODE_OPTIONS;
               const selectedModeOption =
-                MODE_OPTIONS.find((opt) => opt.id === mode) ?? MODE_OPTIONS[0];
+                modeOptions.find((opt) => opt.id === mode) ?? modeOptions[0];
               return (
                 <div ref={modeDropdownRef} className="relative">
                   <button
@@ -298,7 +308,7 @@ export function SettingsPopover({
                       aria-labelledby="syrtis-mode-select-label"
                       className="dropdown-panel-enter absolute top-full right-0 left-0 z-30 mt-1.5 overflow-hidden rounded-lg border border-white/[0.18] bg-neutral-950/96 p-1 shadow-[0_14px_36px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-2xl"
                     >
-                      {MODE_OPTIONS.map((opt) => {
+                      {modeOptions.map((opt) => {
                         const isSelected = opt.id === mode;
                         return (
                           <li key={opt.id} role="option" aria-selected={isSelected}>

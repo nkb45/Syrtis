@@ -69,6 +69,14 @@ function getTabModeIndicator(
           label: 'Headless (DOM)',
         };
   }
+  if (proxyMode === 'iframe') {
+    return {
+      dotClass: 'bg-amber-300/90',
+      iconClass: 'text-amber-300/90',
+      ringClass: 'border-t-amber-200',
+      label: 'Iframe',
+    };
+  }
   return {
     dotClass: 'bg-white/90',
     iconClass: 'text-white/90',
