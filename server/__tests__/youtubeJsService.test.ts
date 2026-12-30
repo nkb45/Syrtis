@@ -497,6 +497,7 @@ describe('YouTubeJsService & API routes', () => {
     const router = createYouTubeRouter({
       appConfig: { ...loadConfig(), ytdlpBinaryPath: '/nonexistent/yt-dlp' },
       youtubeJsService: service,
+      disableInvidious: true,
     });
 
     await withServer(router, async (baseUrl) => {
@@ -556,11 +557,11 @@ describe('YouTubeJsService & API routes', () => {
         403
       );
 
-      // Existing yt-dlp route still responds accurately
+      // Disabled Invidious route responds with 503 cleanly
       const mediaRes = await fetch(`${baseUrl}/api/youtube/media?id=${VALID_VIDEO_ID}`);
       assert.equal(mediaRes.status, 503);
       const mediaJson = (await mediaRes.json()) as { code: string };
-      assert.equal(mediaJson.code, 'YTDLP_UNAVAILABLE');
+      assert.equal(mediaJson.code, 'INVIDIOUS_UNAVAILABLE');
     });
   });
 });

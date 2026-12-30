@@ -75,13 +75,14 @@ export interface YouTubeVideoSummary {
 }
 
 export interface YouTubeVideoDetail extends YouTubeVideoSummary {
-  metadataSource: 'youtubejs' | 'ytdlp' | 'fallback';
+  metadataSource: 'youtubejs' | 'invidious' | 'ytdlp' | 'fallback';
 }
 
 export interface YouTubeStatusResponse {
   ok: true;
   searchConfigured: boolean;
   youtubeJsReady?: boolean;
+  invidiousAvailable?: boolean;
   ytdlpAvailable: boolean;
 }
 
@@ -214,6 +215,8 @@ export interface YouTubeQualityOption {
 export interface YouTubeMediaResponse {
   ok: boolean;
   available?: boolean;
+  source?: 'invidious';
+  defaultQuality?: YouTubeStreamQuality;
   code?: string;
   videoId?: string;
   title?: string;
@@ -370,7 +373,7 @@ export async function fetchYouTubeMedia(
     }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Failed to load yt-dlp media formats.',
+      error: err instanceof Error ? err.message : 'Failed to load Invidious media formats.',
     };
   }
 }

@@ -7,9 +7,12 @@ import { loadConfig } from '../config.ts';
 import {
   clearYouTubeCaches,
   createYouTubeRouter,
+  extractInvidiousCandidates,
   extractProgressiveCandidates,
+  sanitizeInvidiousMetadata,
   sanitizeYtdlpMetadata,
   validateGooglevideoStreamUrl,
+  validateStreamUrl,
 } from '../routes/youtubeRoutes.ts';
 
 async function withServer(
@@ -65,6 +68,7 @@ describe('youtubeRoutes API and metadata sanitization', () => {
     const router = createYouTubeRouter({
       appConfig,
       disableYoutubeJs: true,
+      disableInvidious: true,
     });
 
     await withServer(router, async (baseUrl) => {
@@ -193,55 +197,170 @@ describe('youtubeRoutes API and metadata sanitization', () => {
     assert.equal(candidates[1].height, 360);
   });
 
-  it('returns 503 YTDLP_UNAVAILABLE when yt-dlp is absent', async () => {
+  it('validates Invidious proxied stream URLs strictly against the matching instance origin and path', async () => {
+    const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
+    const ok = await validateStreamUrl(
+      'https://inv.example/videoplayback?id=abc&itag=18',
+      'https://inv.example',
+      publicLookup
+    );
+    assert.equal(ok.host, 'inv.example');
+    assert.equal(ok.pinnedAddress, '93.184.216.34');
+
+    await assert.rejects(() =>
+      validateStreamUrl('https://inv.example/api/v1/stats', 'https://inv.example', publicLookup)
+    );
+    await assert.rejects(() =>
+      validateStreamUrl('https://other.example/videoplayback?id=abc', 'https://inv.example', publicLookup)
+    );
+    await assert.rejects(() =>
+      validateStreamUrl('https://inv.example/videoplayback?id=abc', 'https://inv.example', async () => [
+        { address: '127.0.0.1', family: 4 },
+      ])
+    );
+  });
+
+  it('extracts Invidious formatStreams keeping 360p first and supporting relative proxy URLs', () => {
+    const candidates = extractInvidiousCandidates(
+      {
+        formatStreams: [
+          {
+            url: '/videoplayback?itag=22',
+            itag: '22',
+            qualityLabel: '720p',
+            container: 'mp4',
+            type: 'video/mp4; codecs="avc1.64001F, mp4a.40.2"',
+            bitrate: '1500000',
+          },
+          {
+            url: '/videoplayback?itag=18',
+            itag: '18',
+            qualityLabel: '360p',
+            container: 'mp4',
+            type: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+            bitrate: '500000',
+          },
+          {
+            url: 'https://evil.example/videoplayback?itag=18',
+            itag: '18',
+            qualityLabel: '360p',
+            container: 'mp4',
+          },
+          {
+            url: '/api/v1/secret',
+            itag: '18',
+            qualityLabel: '360p',
+            container: 'mp4',
+          },
+          {
+            url: 'https://rr1---sn.googlevideo.com/videoplayback?itag=18',
+            itag: '18',
+            qualityLabel: '360p',
+            container: 'mp4',
+            drm: true,
+          },
+        ],
+      },
+      'https://inv.example'
+    );
+
+    assert.equal(candidates.length, 2);
+    assert.equal(candidates[0].quality, '360p');
+    assert.equal(candidates[0].url, 'https://inv.example/videoplayback?itag=18');
+    assert.equal(candidates[1].quality, '720p');
+    assert.equal(candidates[1].url, 'https://inv.example/videoplayback?itag=22');
+
+    const only360 = extractInvidiousCandidates(
+      {
+        formatStreams: [
+          {
+            url: 'https://rr1---sn.googlevideo.com/videoplayback?itag=18',
+            itag: '18',
+            quality: 'medium',
+            container: 'mp4',
+          },
+        ],
+      },
+      'https://inv.example'
+    );
+    assert.equal(only360.length, 1);
+    assert.equal(only360[0].quality, '360p');
+    assert.equal(only360[0].height, 360);
+  });
+
+  it('returns 503 INVIDIOUS_UNAVAILABLE when Invidious is disabled', async () => {
     clearYouTubeCaches();
-    const appConfig = { ...loadConfig(), ytdlpBinaryPath: '/nonexistent/yt-dlp' };
-    const router = createYouTubeRouter({ appConfig });
+    const router = createYouTubeRouter({
+      appConfig: loadConfig(),
+      disableInvidious: true,
+    });
 
     await withServer(router, async (baseUrl) => {
       const mediaRes = await fetch(`${baseUrl}/api/youtube/media?id=dQw4w9WgXcQ`);
       assert.equal(mediaRes.status, 503);
       const mediaJson = (await mediaRes.json()) as { ok: boolean; code: string };
       assert.equal(mediaJson.ok, false);
-      assert.equal(mediaJson.code, 'YTDLP_UNAVAILABLE');
+      assert.equal(mediaJson.code, 'INVIDIOUS_UNAVAILABLE');
 
       const streamRes = await fetch(`${baseUrl}/api/youtube/stream?id=dQw4w9WgXcQ`);
       assert.equal(streamRes.status, 503);
       const streamJson = (await streamRes.json()) as { ok: boolean; code: string };
       assert.equal(streamJson.ok, false);
-      assert.equal(streamJson.code, 'YTDLP_UNAVAILABLE');
+      assert.equal(streamJson.code, 'INVIDIOUS_UNAVAILABLE');
     });
   });
 
-  it('serves sanitized /media qualities without leaking upstream URLs and streams Range bytes', async () => {
+  it('serves sanitized Invidious /media defaulting to 360p and streams Range bytes without leaking URLs', async () => {
     clearYouTubeCaches();
-    const secretUpstreamUrl = 'https://rr9---sn-secret.googlevideo.com/videoplayback?sig=TOPSECRET';
+    const secret360Url = 'https://inv.example/videoplayback?itag=18&sig=TOPSECRET360';
+    const secret720Url = 'https://inv.example/videoplayback?itag=22&sig=TOPSECRET720';
     let capturedRange: string | undefined;
     let capturedTargetUrl: string | undefined;
+    let capturedAllowedOrigin: string | undefined;
     const sampleBytes = Buffer.from('0123456789ABCDEF');
 
+    const rawInvidious = {
+      title: 'Mock Invidious Video',
+      author: 'Mock Channel',
+      lengthSeconds: 120,
+      viewCount: 999,
+      description: 'Safe desc',
+      formatStreams: [
+        {
+          url: secret720Url,
+          itag: '22',
+          qualityLabel: '720p',
+          container: 'mp4',
+        },
+        {
+          url: secret360Url,
+          itag: '18',
+          qualityLabel: '360p',
+          container: 'mp4',
+        },
+      ],
+    };
+
     const router = createYouTubeRouter({
-      appConfig: { ...loadConfig(), ytdlpBinaryPath: undefined },
-      ytdlpMediaRunner: async (_bin, videoId) => ({
-        id: videoId,
-        title: 'Mock Stream Video',
-        channel: 'Mock Channel',
-        duration: 120,
-        formats: [
-          {
-            url: secretUpstreamUrl,
-            ext: 'mp4',
-            vcodec: 'avc1',
-            acodec: 'mp4a',
-            height: 720,
-            protocol: 'https',
-            tbr: 1200,
-          },
-        ],
-      }),
+      appConfig: loadConfig(),
+      invidiousFetcher: async (videoId) => {
+        const candidates = extractInvidiousCandidates(rawInvidious, 'https://inv.example');
+        const metadata = sanitizeInvidiousMetadata(rawInvidious, videoId);
+        return {
+          videoId,
+          title: metadata.title,
+          channelTitle: metadata.channelTitle,
+          durationSeconds: metadata.durationSeconds,
+          instanceOrigin: 'https://inv.example',
+          defaultQuality: '360p',
+          candidates,
+          metadata,
+        };
+      },
       streamFetcher: async (targetUrl, opts) => {
         capturedTargetUrl = targetUrl;
         capturedRange = opts.rangeHeader;
+        capturedAllowedOrigin = opts.allowedInstanceOrigin;
         const slice = sampleBytes.subarray(0, 8);
         return {
           statusCode: 206,
@@ -259,15 +378,20 @@ describe('youtubeRoutes API and metadata sanitization', () => {
       const mediaRes = await fetch(`${baseUrl}/api/youtube/media?id=dQw4w9WgXcQ`);
       assert.equal(mediaRes.status, 200);
       const mediaText = await mediaRes.text();
-      assert.equal(mediaText.includes('googlevideo.com'), false, 'Raw upstream URL must never leak');
+      assert.equal(mediaText.includes('inv.example'), false, 'Instance origin must never leak');
       assert.equal(mediaText.includes('TOPSECRET'), false, 'Upstream signature must never leak');
       const mediaJson = JSON.parse(mediaText) as {
         ok: boolean;
+        source: string;
+        defaultQuality: string;
         qualities: Array<{ quality: string; label: string; ext: string }>;
       };
       assert.equal(mediaJson.ok, true);
-      assert.equal(mediaJson.qualities.length, 1);
-      assert.equal(mediaJson.qualities[0].quality, 'best');
+      assert.equal(mediaJson.source, 'invidious');
+      assert.equal(mediaJson.defaultQuality, '360p');
+      assert.equal(mediaJson.qualities.length, 2);
+      assert.equal(mediaJson.qualities[0].quality, '360p');
+      assert.equal(mediaJson.qualities[1].quality, '720p');
 
       const badIdRes = await fetch(`${baseUrl}/api/youtube/stream?id=bad`);
       assert.equal(badIdRes.status, 400);
@@ -282,7 +406,8 @@ describe('youtubeRoutes API and metadata sanitization', () => {
       });
       assert.equal(crossOriginRes.status, 403);
 
-      const streamRes = await fetch(`${baseUrl}/api/youtube/stream?id=dQw4w9WgXcQ&quality=best`, {
+      // Default quality when omitted must be 360p
+      const streamRes = await fetch(`${baseUrl}/api/youtube/stream?id=dQw4w9WgXcQ`, {
         headers: { Range: 'bytes=0-7' },
       });
       assert.equal(streamRes.status, 206);
@@ -291,7 +416,8 @@ describe('youtubeRoutes API and metadata sanitization', () => {
       assert.equal(streamRes.headers.get('accept-ranges'), 'bytes');
       const body = Buffer.from(await streamRes.arrayBuffer());
       assert.equal(body.toString('utf8'), '01234567');
-      assert.equal(capturedTargetUrl, secretUpstreamUrl);
+      assert.equal(capturedTargetUrl, secret360Url);
+      assert.equal(capturedAllowedOrigin, 'https://inv.example');
       assert.equal(capturedRange, 'bytes=0-7');
     });
   });

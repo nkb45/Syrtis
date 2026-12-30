@@ -144,7 +144,7 @@ function YtDlpVideoPlayer({
   onEndedRef.current = onEnded;
 
   const [qualities, setQualities] = useState<YouTubeQualityOption[]>([]);
-  const [selectedQuality, setSelectedQuality] = useState<YouTubeStreamQuality>('best');
+  const [selectedQuality, setSelectedQuality] = useState<YouTubeStreamQuality>('360p');
   const [mediaLoading, setMediaLoading] = useState(true);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -169,7 +169,7 @@ function YtDlpVideoPlayer({
     setErrorCode(null);
     setErrorMessage(null);
     setQualities([]);
-    setSelectedQuality('best');
+    setSelectedQuality('360p');
     setCurrentTime(0);
     setDuration(0);
     setIsPlaying(false);
@@ -178,26 +178,30 @@ function YtDlpVideoPlayer({
       .then((res) => {
         if (cancelled) return;
         if (!res.ok || !res.qualities || res.qualities.length === 0) {
-          setErrorCode(res.code || 'YTDLP_FAILED');
+          setErrorCode(res.code || 'INVIDIOUS_FAILED');
           setErrorMessage(
-            res.code === 'YTDLP_UNAVAILABLE'
+            res.code === 'INVIDIOUS_UNAVAILABLE'
               ? isJa
-                ? 'サーバーに yt-dlp がインストールされていません。yt-dlp をインストールするか、環境変数 YTDLP_BINARY_PATH を設定してください。'
-                : 'yt-dlp is not installed on the server. Install yt-dlp or set YTDLP_BINARY_PATH.'
+                ? 'このサーバーでは Invidious 再生が無効化されています。'
+                : 'Invidious playback is disabled on this server.'
               : res.code === 'NO_COMPATIBLE_FORMAT'
                 ? isJa
-                  ? 'この動画には yt-dlp で直接再生できる非DRMプログレッシブ形式が見つかりませんでした。'
-                  : 'No progressive non-DRM format was found for this video via yt-dlp.'
+                  ? 'この動画には Invidious で直接再生できる非DRMプログレッシブ形式が見つかりませんでした。'
+                  : 'No progressive non-DRM format was found for this video via Invidious.'
                 : res.error ||
                   (isJa
-                    ? 'yt-dlp で動画情報を取得できませんでした。'
-                    : 'Unable to resolve playable formats with yt-dlp.')
+                    ? 'Invidious で動画情報を取得できませんでした。'
+                    : 'Unable to resolve playable formats with Invidious.')
           );
           setMediaLoading(false);
           return;
         }
         setQualities(res.qualities);
-        setSelectedQuality(res.qualities[0].quality);
+        const preferred =
+          (res.defaultQuality && res.qualities.find((q) => q.quality === res.defaultQuality)?.quality) ||
+          res.qualities.find((q) => q.quality === '360p')?.quality ||
+          res.qualities[0].quality;
+        setSelectedQuality(preferred);
         onMetaHintRef.current?.({
           title: res.title,
           channelTitle: res.channelTitle,
@@ -208,11 +212,11 @@ function YtDlpVideoPlayer({
       .catch(() => {
         if (cancelled) return;
         setMediaLoading(false);
-        setErrorCode('YTDLP_FAILED');
+        setErrorCode('INVIDIOUS_FAILED');
         setErrorMessage(
           isJa
-            ? 'yt-dlp API との通信に失敗しました。'
-            : 'Failed to contact the server yt-dlp endpoint.'
+            ? 'Invidious API との通信に失敗しました。'
+            : 'Failed to contact the server Invidious endpoint.'
         );
       });
 
@@ -361,8 +365,8 @@ function YtDlpVideoPlayer({
               setErrorCode('STREAM_FAILED');
               setErrorMessage(
                 isJa
-                  ? 'yt-dlp ストリームの再生に失敗しました。再試行してください。'
-                  : 'Failed to play the yt-dlp stream. Please retry.'
+                  ? 'Invidious ストリームの再生に失敗しました。再試行してください。'
+                  : 'Failed to play the Invidious stream. Please retry.'
               );
               setIsPlaying(false);
             }}
@@ -380,7 +384,7 @@ function YtDlpVideoPlayer({
             <div className="flex items-center gap-2 text-xs text-white/80">
               <RefreshCw className="h-3.5 w-3.5 animate-spin text-white/85" />
               <span>
-                {isJa ? 'yt-dlp でストリームを準備中...' : 'Resolving stream via yt-dlp...'}
+                {isJa ? 'Invidious でストリームを準備中...' : 'Resolving stream via Invidious...'}
               </span>
             </div>
           </div>
@@ -397,9 +401,9 @@ function YtDlpVideoPlayer({
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
               <span>{errorMessage}</span>
             </div>
-            {errorCode === 'YTDLP_UNAVAILABLE' && (
+            {errorCode === 'INVIDIOUS_UNAVAILABLE' && (
               <p className="max-w-md rounded-lg border border-white/10 bg-white/5 px-3 py-2 font-mono text-[11px] text-white/70">
-                YTDLP_BINARY_PATH=/path/to/yt-dlp
+                INVIDIOUS_BASE_URL=https://invidious.example
               </p>
             )}
             <div className="flex flex-wrap items-center justify-center gap-2">

@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import express, { Router } from 'express';
 import { type AppConfig, config as defaultConfig } from '../config.ts';
 import { assertPublicIp } from '../security/ipGuard.ts';
+import { fetchWithSsrfGuard } from '../security/ssrfFetcher.ts';
 import { logger } from '../utils/logger.ts';
 import { extractRequestHost, isProxyOriginRequest } from '../vbrowserPlus/originHelper.ts';
 import { SlidingWindowRateLimiter } from '../vbrowserPlus/wispAuth.ts';
@@ -38,6 +39,10 @@ const YTDLP_TIMEOUT_MS = 12_000;
 const YTDLP_MEDIA_TIMEOUT_MS = 35_000;
 const STREAM_CONNECT_TIMEOUT_MS = 12_000;
 const MAX_STREAM_REDIRECTS = 3;
+const MAX_INVIDIOUS_RESPONSE_BYTES = 4 * 1024 * 1024;
+const MAX_INVIDIOUS_ATTEMPTS = 5;
+const INVIDIOUS_DIRECTORY_URL = 'https://api.invidious.io/instances.json?sort_by=type,users';
+const INVIDIOUS_DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const VIDEO_CACHE_TTL_MS = 300_000;
 const MEDIA_CACHE_TTL_MS = 300_000;
 const CACHE_MAX_ENTRIES = 120;
@@ -45,6 +50,13 @@ const VALID_RANGE_HEADER_RE = /^bytes=\d*-\d*$/;
 const VALID_CONTENT_RANGE_RE = /^bytes (?:\d+-\d+|\*)\/(?:\d+|\*)$/;
 const ALLOWED_MEDIA_EXTS = new Set(['mp4', 'webm']);
 const ALLOWED_STREAM_QUALITIES = new Set<YouTubeStreamQuality>(['best', '720p', '480p', '360p']);
+const DEFAULT_STREAM_QUALITY: YouTubeStreamQuality = '360p';
+
+export const DEFAULT_INVIDIOUS_INSTANCES = [
+  'https://inv.nadeko.net',
+  'https://invidious.nerdvpn.de',
+  'https://yewtu.be',
+];
 
 const ALLOWED_THUMB_HOSTS = new Set([
   'i.ytimg.com',
@@ -70,7 +82,7 @@ export interface YouTubeVideoSummary {
 }
 
 export interface YouTubeVideoDetail extends YouTubeVideoSummary {
-  metadataSource: 'youtubejs' | 'ytdlp' | 'fallback';
+  metadataSource: 'youtubejs' | 'invidious' | 'ytdlp' | 'fallback';
 }
 
 export type YouTubeStreamQuality = 'best' | '720p' | '480p' | '360p';
@@ -84,13 +96,18 @@ export interface YouTubeStreamCandidate {
   ext: string;
 }
 
-export interface ResolvedYtdlpMedia {
+export interface ResolvedInvidiousMedia {
   videoId: string;
   title: string;
   channelTitle: string;
   durationSeconds: number | null;
+  instanceOrigin?: string;
+  defaultQuality: YouTubeStreamQuality;
   candidates: YouTubeStreamCandidate[];
+  metadata: YouTubeVideoDetail;
 }
+
+export type ResolvedYtdlpMedia = ResolvedInvidiousMedia;
 
 export interface ValidatedStreamTarget {
   url: URL;
@@ -119,6 +136,7 @@ export type YouTubeStreamFetcher = (
     rangeHeader?: string;
     signal?: AbortSignal;
     lookupFn?: DnsLookupAllFn;
+    allowedInstanceOrigin?: string;
   }
 ) => Promise<YouTubeStreamFetchResult>;
 
@@ -128,7 +146,8 @@ interface CacheEntry<T> {
 }
 
 const videoCache = new Map<string, CacheEntry<YouTubeVideoDetail>>();
-const mediaCache = new Map<string, CacheEntry<ResolvedYtdlpMedia>>();
+const mediaCache = new Map<string, CacheEntry<ResolvedInvidiousMedia>>();
+let discoveredInvidiousCache: { instances: string[]; expiresAt: number } | null = null;
 
 function getCached<T>(cache: Map<string, CacheEntry<T>>, key: string): T | null {
   const entry = cache.get(key);
@@ -158,6 +177,7 @@ function setCached<T>(
 export function clearYouTubeCaches(): void {
   videoCache.clear();
   mediaCache.clear();
+  discoveredInvidiousCache = null;
 }
 
 function isStrictSameOrigin(req: express.Request): boolean {
@@ -288,8 +308,33 @@ async function defaultDnsLookupAll(
   return records.map((r) => ({ address: r.address, family: r.family }));
 }
 
-export async function validateGooglevideoStreamUrl(
+function normalizeTrustedInstanceOrigin(raw: string | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== '443') return null;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (!host || net.isIP(host)) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedInvidiousStreamPath(pathname: string): boolean {
+  return (
+    pathname === '/videoplayback' ||
+    pathname.startsWith('/videoplayback/') ||
+    pathname === '/latest_version' ||
+    pathname.startsWith('/latest_version/')
+  );
+}
+
+export async function validateStreamUrl(
   rawUrl: string,
+  allowedInstanceOrigin?: string,
   lookupFn: DnsLookupAllFn = defaultDnsLookupAll
 ): Promise<ValidatedStreamTarget> {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
@@ -311,7 +356,14 @@ export async function validateGooglevideoStreamUrl(
     throw new Error('Stream URL must use the default HTTPS port.');
   }
   const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
-  if (!isGooglevideoHostname(host)) {
+  const trustedOrigin = normalizeTrustedInstanceOrigin(allowedInstanceOrigin);
+  const isAllowedGooglevideo = isGooglevideoHostname(host);
+  const isAllowedInstanceStream =
+    Boolean(trustedOrigin) &&
+    parsed.origin === trustedOrigin &&
+    isAllowedInvidiousStreamPath(parsed.pathname);
+
+  if (!isAllowedGooglevideo && !isAllowedInstanceStream) {
     throw new Error('Stream host is not an allowed YouTube media host.');
   }
 
@@ -331,6 +383,13 @@ export async function validateGooglevideoStreamUrl(
   };
 }
 
+export async function validateGooglevideoStreamUrl(
+  rawUrl: string,
+  lookupFn: DnsLookupAllFn = defaultDnsLookupAll
+): Promise<ValidatedStreamTarget> {
+  return validateStreamUrl(rawUrl, undefined, lookupFn);
+}
+
 function isAllowedMediaContentType(rawContentType: string | undefined): string | null {
   if (!rawContentType) return null;
   const base = rawContentType.split(';')[0].trim().toLowerCase();
@@ -340,16 +399,27 @@ function isAllowedMediaContentType(rawContentType: string | undefined): string |
   return null;
 }
 
-function isSyntacticallyAllowedFormatUrl(rawUrl: unknown): rawUrl is string {
+function isSyntacticallyAllowedFormatUrl(
+  rawUrl: unknown,
+  allowedInstanceOrigin?: string
+): rawUrl is string {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
   try {
     const parsed = new URL(rawUrl.trim());
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username ||
+      parsed.password ||
+      (parsed.port && parsed.port !== '443')
+    ) {
+      return false;
+    }
+    if (isGooglevideoHostname(parsed.hostname)) return true;
+    const trustedOrigin = normalizeTrustedInstanceOrigin(allowedInstanceOrigin);
     return (
-      parsed.protocol === 'https:' &&
-      !parsed.username &&
-      !parsed.password &&
-      (!parsed.port || parsed.port === '443') &&
-      isGooglevideoHostname(parsed.hostname)
+      Boolean(trustedOrigin) &&
+      parsed.origin === trustedOrigin &&
+      isAllowedInvidiousStreamPath(parsed.pathname)
     );
   } catch {
     return false;
@@ -485,18 +555,258 @@ export function extractProgressiveCandidates(
   return out;
 }
 
+function parseInvidiousHeight(entry: Record<string, unknown>): number | null {
+  const qualityLabel = typeof entry.qualityLabel === 'string' ? entry.qualityLabel : '';
+  const labelMatch = qualityLabel.match(/(\d{3,4})p/i);
+  if (labelMatch) {
+    const h = Number.parseInt(labelMatch[1], 10);
+    if (Number.isFinite(h) && h > 0) return h;
+  }
+
+  const resolution = typeof entry.resolution === 'string' ? entry.resolution : '';
+  const resMatch = resolution.match(/^\d+x(\d{3,4})$/i);
+  if (resMatch) {
+    const h = Number.parseInt(resMatch[1], 10);
+    if (Number.isFinite(h) && h > 0) return h;
+  }
+
+  const itag = typeof entry.itag === 'string' || typeof entry.itag === 'number'
+    ? String(entry.itag).trim()
+    : '';
+  if (itag === '18' || itag === '43') return 360;
+  if (itag === '59' || itag === '78') return 480;
+  if (itag === '22' || itag === '45') return 720;
+  if (itag === '37') return 1080;
+
+  const quality = typeof entry.quality === 'string' ? entry.quality.trim().toLowerCase() : '';
+  if (quality === 'small') return 240;
+  if (quality === 'medium') return 360;
+  if (quality === 'large') return 480;
+  if (quality === 'hd720') return 720;
+  if (quality === 'hd1080') return 1080;
+  return null;
+}
+
+function parseInvidiousExt(entry: Record<string, unknown>): string | null {
+  const container =
+    typeof entry.container === 'string' ? entry.container.trim().toLowerCase() : '';
+  if (ALLOWED_MEDIA_EXTS.has(container)) return container;
+
+  const type = typeof entry.type === 'string' ? entry.type.toLowerCase() : '';
+  if (type.includes('video/mp4')) return 'mp4';
+  if (type.includes('video/webm')) return 'webm';
+  return null;
+}
+
+export function sanitizeInvidiousMetadata(
+  rawJson: Record<string, unknown>,
+  videoId: string
+): YouTubeVideoDetail {
+  const title = cleanText(rawJson.title, 200) || `YouTube Video (${videoId})`;
+  const channelTitle = cleanText(rawJson.author, 120) || 'YouTube';
+  const durationSeconds =
+    typeof rawJson.lengthSeconds === 'number' &&
+    Number.isFinite(rawJson.lengthSeconds) &&
+    rawJson.lengthSeconds >= 0
+      ? Math.round(rawJson.lengthSeconds)
+      : null;
+  const viewCount =
+    typeof rawJson.viewCount === 'number' &&
+    Number.isFinite(rawJson.viewCount) &&
+    rawJson.viewCount >= 0
+      ? Math.round(rawJson.viewCount)
+      : null;
+  const publishedAt =
+    typeof rawJson.published === 'number' &&
+    Number.isFinite(rawJson.published) &&
+    rawJson.published > 0
+      ? new Date(rawJson.published * 1000).toISOString().slice(0, 10)
+      : null;
+  const description = cleanText(rawJson.description, 600);
+  let thumbnailUrl = buildYouTubeThumbnailUrl(videoId);
+  if (Array.isArray(rawJson.videoThumbnails)) {
+    for (const t of rawJson.videoThumbnails) {
+      if (t && typeof t === 'object' && typeof (t as { url?: unknown }).url === 'string') {
+        const rawThumb = (t as { url: string }).url;
+        if (rawThumb.includes('i.ytimg.com') || rawThumb.includes('i9.ytimg.com')) {
+          thumbnailUrl = sanitizeThumbnailUrl(rawThumb, videoId);
+          break;
+        }
+      }
+    }
+  }
+
+  return {
+    videoId,
+    title,
+    channelTitle,
+    thumbnailUrl,
+    publishedAt,
+    durationSeconds,
+    viewCount,
+    description,
+    channelId: typeof rawJson.authorId === 'string' ? rawJson.authorId : null,
+    isLive: rawJson.liveNow === true,
+    metadataSource: 'invidious',
+  };
+}
+
+/**
+ * Extracts progressive (audio+video), non-DRM HTTPS streams from Invidious /api/v1/videos/:id.
+ * Allows either googlevideo.com URLs or /videoplayback|/latest_version on the matching instanceOrigin.
+ * Always keeps an explicit '360p' option when available so 360p can be selected as the default quality.
+ */
+export function extractInvidiousCandidates(
+  rawJson: Record<string, unknown>,
+  instanceOrigin?: string
+): YouTubeStreamCandidate[] {
+  const streams = Array.isArray(rawJson.formatStreams) ? rawJson.formatStreams : [];
+  const trustedOrigin = normalizeTrustedInstanceOrigin(instanceOrigin);
+  const pool: Array<{
+    url: string;
+    ext: string;
+    mimeType: string;
+    height: number | null;
+    tbr: number;
+  }> = [];
+
+  for (const rawEntry of streams) {
+    if (!rawEntry || typeof rawEntry !== 'object') continue;
+    const entry = rawEntry as Record<string, unknown>;
+    if (entry.drm === true || entry.has_drm === true) continue;
+
+    const rawUrl = typeof entry.url === 'string' ? entry.url.trim() : '';
+    if (!rawUrl) continue;
+
+    let resolvedUrl = rawUrl;
+    if (rawUrl.startsWith('/') && trustedOrigin) {
+      try {
+        resolvedUrl = new URL(rawUrl, trustedOrigin).toString();
+      } catch {
+        continue;
+      }
+    }
+    if (!isSyntacticallyAllowedFormatUrl(resolvedUrl, trustedOrigin ?? undefined)) {
+      continue;
+    }
+
+    const ext = parseInvidiousExt(entry);
+    if (!ext) continue;
+
+    const height = parseInvidiousHeight(entry);
+    const rawBitrate =
+      typeof entry.bitrate === 'string' || typeof entry.bitrate === 'number'
+        ? Number.parseFloat(String(entry.bitrate))
+        : 0;
+    const tbr = Number.isFinite(rawBitrate) && rawBitrate > 0 ? rawBitrate : 0;
+
+    pool.push({
+      url: resolvedUrl,
+      ext,
+      mimeType: ext === 'webm' ? 'video/webm' : 'video/mp4',
+      height,
+      tbr,
+    });
+  }
+
+  if (pool.length === 0) return [];
+
+  const rankCandidate = (a: (typeof pool)[number], b: (typeof pool)[number]) => {
+    const extScoreA = a.ext === 'mp4' ? 1 : 0;
+    const extScoreB = b.ext === 'mp4' ? 1 : 0;
+    const heightDiff = (b.height ?? 0) - (a.height ?? 0);
+    if (heightDiff !== 0) return heightDiff;
+    if (extScoreB !== extScoreA) return extScoreB - extScoreA;
+    return b.tbr - a.tbr;
+  };
+
+  const sorted = [...pool].sort(rankCandidate);
+  const out: YouTubeStreamCandidate[] = [];
+
+  const bucketSpecs: Array<{
+    quality: YouTubeStreamQuality;
+    minH: number;
+    maxH: number;
+    fallbackLabel: string;
+  }> = [
+    { quality: '360p', minH: 240, maxH: 399, fallbackLabel: '360p' },
+    { quality: '480p', minH: 400, maxH: 540, fallbackLabel: '480p' },
+    { quality: '720p', minH: 600, maxH: 720, fallbackLabel: '720p' },
+  ];
+
+  const addedUrls = new Set<string>();
+  for (const spec of bucketSpecs) {
+    const match = sorted.find(
+      (c) => c.height !== null && c.height >= spec.minH && c.height <= spec.maxH
+    );
+    if (match && !addedUrls.has(match.url)) {
+      addedUrls.add(match.url);
+      out.push({
+        quality: spec.quality,
+        label: `${spec.fallbackLabel} (${match.ext})`,
+        url: match.url,
+        mimeType: match.mimeType,
+        height: match.height,
+        ext: match.ext,
+      });
+    }
+  }
+
+  const best = sorted[0];
+  if (!addedUrls.has(best.url)) {
+    out.push({
+      quality: 'best',
+      label: best.height ? `${best.height}p (${best.ext})` : `Best (${best.ext})`,
+      url: best.url,
+      mimeType: best.mimeType,
+      height: best.height,
+      ext: best.ext,
+    });
+  } else if (out.length === 0) {
+    out.push({
+      quality: 'best',
+      label: best.height ? `${best.height}p (${best.ext})` : `Best (${best.ext})`,
+      url: best.url,
+      mimeType: best.mimeType,
+      height: best.height,
+      ext: best.ext,
+    });
+  }
+
+  // Keep 360p first when present so UI and default stream selection prefer 360p.
+  out.sort((a, b) => {
+    if (a.quality === DEFAULT_STREAM_QUALITY) return -1;
+    if (b.quality === DEFAULT_STREAM_QUALITY) return 1;
+    return (b.height ?? 0) - (a.height ?? 0);
+  });
+
+  return out;
+}
+
+function pickDefaultQuality(candidates: YouTubeStreamCandidate[]): YouTubeStreamQuality {
+  if (candidates.some((c) => c.quality === DEFAULT_STREAM_QUALITY)) {
+    return DEFAULT_STREAM_QUALITY;
+  }
+  return candidates[0]?.quality ?? DEFAULT_STREAM_QUALITY;
+}
+
 export async function defaultStreamFetcher(
   targetUrl: string,
   options: {
     rangeHeader?: string;
     signal?: AbortSignal;
     lookupFn?: DnsLookupAllFn;
+    allowedInstanceOrigin?: string;
   } = {}
 ): Promise<YouTubeStreamFetchResult> {
   let currentUrl = targetUrl;
 
   for (let redirectCount = 0; redirectCount <= MAX_STREAM_REDIRECTS; redirectCount++) {
-    const validated = await validateGooglevideoStreamUrl(currentUrl, options.lookupFn);
+    const validated = await validateStreamUrl(
+      currentUrl,
+      options.allowedInstanceOrigin,
+      options.lookupFn
+    );
 
     const headers: Record<string, string> = {
       Accept: '*/*',
@@ -649,12 +959,152 @@ export async function defaultStreamFetcher(
 
 export interface YouTubeRouterDeps {
   appConfig?: AppConfig;
+  invidiousFetcher?: (videoId: string) => Promise<ResolvedInvidiousMedia | null>;
+  disableInvidious?: boolean;
   ytdlpRunner?: (binary: string, videoId: string) => Promise<Record<string, unknown> | null>;
   ytdlpMediaRunner?: (binary: string, videoId: string) => Promise<Record<string, unknown> | null>;
   streamFetcher?: YouTubeStreamFetcher;
   dnsLookupFn?: DnsLookupAllFn;
   youtubeJsService?: YouTubeJsService;
   disableYoutubeJs?: boolean;
+}
+
+async function discoverInvidiousInstances(appConfig: AppConfig): Promise<string[]> {
+  if (
+    discoveredInvidiousCache &&
+    discoveredInvidiousCache.expiresAt > Date.now() &&
+    discoveredInvidiousCache.instances.length > 0
+  ) {
+    return discoveredInvidiousCache.instances;
+  }
+  try {
+    const response = await fetchWithSsrfGuard(INVIDIOUS_DIRECTORY_URL, {
+      timeoutMs: Math.min(appConfig.invidiousTimeoutMs, 6_000),
+      maxBytes: 512 * 1024,
+      maxRedirects: 2,
+      allowedPorts: new Set([443]),
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0',
+      },
+    });
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return [];
+    }
+    const parsed = JSON.parse(response.body.toString('utf8')) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const found: string[] = [];
+    for (const row of parsed) {
+      if (!Array.isArray(row) || row.length < 2 || !row[1] || typeof row[1] !== 'object') {
+        continue;
+      }
+      const meta = row[1] as { api?: unknown; type?: unknown; uri?: unknown };
+      if (meta.api !== true || meta.type !== 'https' || typeof meta.uri !== 'string') {
+        continue;
+      }
+      const origin = normalizeTrustedInstanceOrigin(meta.uri);
+      if (origin && !found.includes(origin)) {
+        found.push(origin);
+      }
+      if (found.length >= 8) break;
+    }
+    discoveredInvidiousCache = {
+      instances: found,
+      expiresAt: Date.now() + INVIDIOUS_DIRECTORY_CACHE_TTL_MS,
+    };
+    return found;
+  } catch {
+    return [];
+  }
+}
+
+async function buildInvidiousInstanceList(appConfig: AppConfig): Promise<string[]> {
+  const seen = new Set<string>();
+  const add = (raw: string | undefined) => {
+    const normalized = normalizeTrustedInstanceOrigin(raw);
+    if (normalized) seen.add(normalized);
+  };
+
+  add(appConfig.invidiousBaseUrl);
+  for (const inst of appConfig.invidiousInstances) {
+    add(inst);
+  }
+  const hasExplicit = seen.size > 0;
+  if (!hasExplicit) {
+    const discovered = await discoverInvidiousInstances(appConfig);
+    for (const inst of discovered) {
+      add(inst);
+    }
+    for (const fallback of DEFAULT_INVIDIOUS_INSTANCES) {
+      add(fallback);
+    }
+  }
+  return Array.from(seen).slice(0, MAX_INVIDIOUS_ATTEMPTS);
+}
+
+async function defaultInvidiousVideoFetcher(
+  videoId: string,
+  appConfig: AppConfig
+): Promise<ResolvedInvidiousMedia | null> {
+  if (!isValidYouTubeVideoId(videoId)) return null;
+  const instances = await buildInvidiousInstanceList(appConfig);
+  if (instances.length === 0) return null;
+
+  let lastReason = 'No Invidious instances responded.';
+  let sawEmptyFormats: ResolvedInvidiousMedia | null = null;
+
+  for (const origin of instances) {
+    const apiUrl = `${origin}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`;
+    try {
+      const response = await fetchWithSsrfGuard(apiUrl, {
+        timeoutMs: appConfig.invidiousTimeoutMs,
+        maxBytes: MAX_INVIDIOUS_RESPONSE_BYTES,
+        maxRedirects: 2,
+        allowedPorts: new Set([443]),
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'Mozilla/5.0',
+        },
+      });
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        lastReason = `${origin} returned HTTP ${response.statusCode}`;
+        continue;
+      }
+      const parsed = JSON.parse(response.body.toString('utf8')) as unknown;
+      if (!parsed || typeof parsed !== 'object') {
+        lastReason = `${origin} returned invalid JSON`;
+        continue;
+      }
+      const rawJson = parsed as Record<string, unknown>;
+      const candidates = extractInvidiousCandidates(rawJson, origin);
+      const metadata = sanitizeInvidiousMetadata(rawJson, videoId);
+      const resolved: ResolvedInvidiousMedia = {
+        videoId,
+        title: metadata.title,
+        channelTitle: metadata.channelTitle,
+        durationSeconds: metadata.durationSeconds,
+        instanceOrigin: origin,
+        defaultQuality: pickDefaultQuality(candidates),
+        candidates,
+        metadata,
+      };
+      if (candidates.length > 0) {
+        return resolved;
+      }
+      if (!sawEmptyFormats) {
+        sawEmptyFormats = resolved;
+      }
+      lastReason = `${origin} returned no progressive formatStreams`;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      lastReason = `${origin}: ${msg.replace(/https?:\/\/\S+/gi, '[url]').slice(0, 120)}`;
+    }
+  }
+
+  if (sawEmptyFormats) {
+    return sawEmptyFormats;
+  }
+  throw new Error(lastReason);
 }
 
 interface ClassifiedYtdlpError {
@@ -872,6 +1322,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       ok: true,
       searchConfigured: Boolean(ytJs),
       youtubeJsReady: Boolean(ytJs),
+      invidiousAvailable: !deps.disableInvidious,
       ytdlpAvailable: Boolean(resolveYtdlpBinary(appConfig)),
     });
   });
@@ -1285,23 +1736,19 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       }
     }
 
-    // 1. Optional yt-dlp metadata-only lookup (never extracts or relays media streams)
-    const ytdlpBin = resolveYtdlpBinary(appConfig);
-    if (ytdlpBin) {
+    // 1. Optional Invidious metadata lookup (never exposes raw stream URLs)
+    if (!deps.disableInvidious) {
       try {
-        const rawMeta = await ytdlpRunner(ytdlpBin, rawId);
-        if (rawMeta) {
-          const sanitized = sanitizeYtdlpMetadata(rawMeta, rawId);
-          setCached(videoCache, rawId, sanitized, VIDEO_CACHE_TTL_MS);
-          res.json({ ok: true, video: sanitized });
+        const media = await resolveMediaWithCache(rawId);
+        if (media?.metadata) {
+          setCached(videoCache, rawId, media.metadata, VIDEO_CACHE_TTL_MS);
+          res.json({ ok: true, video: media.metadata });
           return;
         }
       } catch (err) {
-        const classified = summarizeYtdlpError(err);
-        logger.warn('youtube.video_ytdlp_failed', {
+        logger.warn('youtube.video_invidious_failed', {
           videoId: rawId,
-          code: classified.code,
-          reason: classified.logReason,
+          reason: err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200),
         });
       }
     }
@@ -1351,27 +1798,21 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
     next();
   };
 
-  async function resolveMediaWithCache(
-    binary: string,
-    videoId: string
-  ): Promise<ResolvedYtdlpMedia | null> {
+  const invidiousFetcher =
+    deps.invidiousFetcher ?? ((videoId: string) => defaultInvidiousVideoFetcher(videoId, appConfig));
+
+  async function resolveMediaWithCache(videoId: string): Promise<ResolvedInvidiousMedia | null> {
     const cached = getCached(mediaCache, videoId);
     if (cached) return cached;
 
-    const rawJson = await ytdlpMediaRunner(binary, videoId);
-    if (!rawJson) return null;
+    if (deps.disableInvidious && !deps.invidiousFetcher) {
+      return null;
+    }
 
-    const candidates = extractProgressiveCandidates(rawJson);
-    const meta = sanitizeYtdlpMetadata(rawJson, videoId);
-    const resolved: ResolvedYtdlpMedia = {
-      videoId,
-      title: meta.title,
-      channelTitle: meta.channelTitle,
-      durationSeconds: meta.durationSeconds,
-      candidates,
-    };
+    const resolved = await invidiousFetcher(videoId);
+    if (!resolved) return null;
 
-    if (candidates.length > 0) {
+    if (resolved.candidates.length > 0) {
       setCached(mediaCache, videoId, resolved, MEDIA_CACHE_TTL_MS);
     }
     return resolved;
@@ -1388,33 +1829,35 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       return;
     }
 
-    const ytdlpBin = deps.ytdlpMediaRunner ? 'mock-yt-dlp' : resolveYtdlpBinary(appConfig);
-    if (!ytdlpBin) {
+    if (deps.disableInvidious && !deps.invidiousFetcher) {
       res.status(503).json({
         ok: false,
         available: false,
-        code: 'YTDLP_UNAVAILABLE',
-        error: 'yt-dlp is not installed on the server. Set YTDLP_BINARY_PATH or install yt-dlp.',
+        code: 'INVIDIOUS_UNAVAILABLE',
+        error: 'Invidious playback is disabled on this server.',
       });
       return;
     }
 
     try {
-      const media = await resolveMediaWithCache(ytdlpBin, rawId);
+      const media = await resolveMediaWithCache(rawId);
       if (!media || media.candidates.length === 0) {
         res.status(404).json({
           ok: false,
           available: true,
           code: 'NO_COMPATIBLE_FORMAT',
-          error: 'No playable progressive non-DRM format was returned by yt-dlp for this video.',
+          error: 'No playable progressive non-DRM format was returned by Invidious for this video.',
         });
         return;
       }
 
-      // Strictly omit raw upstream stream URLs from API responses.
+      const defaultQuality = pickDefaultQuality(media.candidates);
+      // Strictly omit raw upstream stream URLs and instance origins from API responses.
       res.json({
         ok: true,
         available: true,
+        source: 'invidious',
+        defaultQuality,
         videoId: media.videoId,
         title: media.title,
         channelTitle: media.channelTitle,
@@ -1428,17 +1871,20 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
         })),
       });
     } catch (err) {
-      const classified = summarizeYtdlpError(err);
+      const reason =
+        err instanceof Error
+          ? err.message.replace(/https?:\/\/\S+/gi, '[url]').slice(0, 240)
+          : 'Unknown Invidious error';
       logger.warn('youtube.media_resolve_failed', {
         videoId: rawId,
-        code: classified.code,
-        reason: classified.logReason,
+        code: 'INVIDIOUS_FAILED',
+        reason,
       });
       res.status(502).json({
         ok: false,
         available: true,
-        code: classified.code,
-        error: classified.message,
+        code: 'INVIDIOUS_FAILED',
+        error: 'Invidious failed to retrieve playable formats for this video.',
       });
     }
   });
@@ -1454,12 +1900,13 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       return;
     }
 
-    const rawQuality = typeof req.query.quality === 'string' ? req.query.quality.trim() : 'best';
+    const rawQuality =
+      typeof req.query.quality === 'string' ? req.query.quality.trim() : DEFAULT_STREAM_QUALITY;
     const quality: YouTubeStreamQuality = ALLOWED_STREAM_QUALITIES.has(
       rawQuality as YouTubeStreamQuality
     )
       ? (rawQuality as YouTubeStreamQuality)
-      : 'best';
+      : DEFAULT_STREAM_QUALITY;
 
     const rawRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : undefined;
     if (rawRange && !VALID_RANGE_HEADER_RE.test(rawRange)) {
@@ -1471,30 +1918,32 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       return;
     }
 
-    const ytdlpBin = deps.ytdlpMediaRunner ? 'mock-yt-dlp' : resolveYtdlpBinary(appConfig);
-    if (!ytdlpBin) {
+    if (deps.disableInvidious && !deps.invidiousFetcher) {
       res.status(503).json({
         ok: false,
-        code: 'YTDLP_UNAVAILABLE',
-        error: 'yt-dlp is not installed on the server.',
+        code: 'INVIDIOUS_UNAVAILABLE',
+        error: 'Invidious playback is disabled on this server.',
       });
       return;
     }
 
-    let media: ResolvedYtdlpMedia | null;
+    let media: ResolvedInvidiousMedia | null;
     try {
-      media = await resolveMediaWithCache(ytdlpBin, rawId);
+      media = await resolveMediaWithCache(rawId);
     } catch (err) {
-      const classified = summarizeYtdlpError(err);
+      const reason =
+        err instanceof Error
+          ? err.message.replace(/https?:\/\/\S+/gi, '[url]').slice(0, 240)
+          : 'Unknown Invidious error';
       logger.warn('youtube.stream_resolve_failed', {
         videoId: rawId,
-        code: classified.code,
-        reason: classified.logReason,
+        code: 'INVIDIOUS_FAILED',
+        reason,
       });
       res.status(502).json({
         ok: false,
-        code: classified.code,
-        error: classified.message,
+        code: 'INVIDIOUS_FAILED',
+        error: 'Invidious failed to resolve a playable stream for this video.',
       });
       return;
     }
@@ -1509,7 +1958,9 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
     }
 
     const selected =
-      media.candidates.find((c) => c.quality === quality) ?? media.candidates[0];
+      media.candidates.find((c) => c.quality === quality) ??
+      media.candidates.find((c) => c.quality === DEFAULT_STREAM_QUALITY) ??
+      media.candidates[0];
 
     const abortController = new AbortController();
     const onClientClose = () => {
@@ -1524,6 +1975,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
         rangeHeader: rawRange,
         signal: abortController.signal,
         lookupFn: deps.dnsLookupFn,
+        allowedInstanceOrigin: media.instanceOrigin,
       });
 
       if (res.writableEnded || res.destroyed) {
