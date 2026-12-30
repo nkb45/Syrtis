@@ -3,7 +3,6 @@ import {
   Bookmark,
   BookmarkCheck,
   CheckCircle2,
-  Clock,
   Film,
   Flame,
   History,
@@ -93,23 +92,6 @@ export function getDisplayPublished(publishedAt: string | null | undefined): str
   if (!raw || raw.toUpperCase() === 'N/A') return '';
   if (/^\d{4}-\d{2}-\d{2}T/.test(raw)) return raw.slice(0, 10);
   return raw;
-}
-
-function getSourceLabel(
-  source: 'hype_leaderboard' | 'live_feed' | 'news_feed' | 'cache' | undefined,
-  upstreamSource: 'hype_leaderboard' | 'live_feed' | 'news_feed' | undefined,
-  isJa: boolean
-): string {
-  const effective = source === 'cache' ? upstreamSource : source;
-  switch (effective) {
-    case 'live_feed':
-      return isJa ? 'YouTube.js ライブ配信' : 'YouTube.js Live Feed';
-    case 'news_feed':
-      return isJa ? 'YouTube.js ニュース' : 'YouTube.js News Feed';
-    case 'hype_leaderboard':
-    default:
-      return isJa ? 'YouTube.js 人気リーダーボード' : 'YouTube.js Hype Leaderboard';
-  }
 }
 
 export function VideoSkeletonGrid({
@@ -235,9 +217,13 @@ export function SyrtisVideoCard({
                   referrerPolicy="no-referrer"
                   className="h-9 w-9 rounded-full bg-[#272727] object-cover"
                 />
-              ) : (
+              ) : video.channelName ? (
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#272727] text-xs font-semibold text-[#f1f1f1]">
-                  {(video.channelName || 'S')[0].toUpperCase()}
+                  {video.channelName[0].toUpperCase()}
+                </span>
+              ) : (
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#272727] text-[#aaaaaa]">
+                  <User className="h-4 w-4" />
                 </span>
               )}
             </button>
@@ -251,8 +237,10 @@ export function SyrtisVideoCard({
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
+              ) : video.channelName ? (
+                video.channelName[0].toUpperCase()
               ) : (
-                (video.channelName || 'S')[0].toUpperCase()
+                <User className="h-4 w-4 text-[#aaaaaa]" />
               )}
             </span>
           )}
@@ -608,14 +596,6 @@ export function TrendingView({
   const [items, setItems] = useState<SyrtisVideo[]>([]);
   const [categories, setCategories] = useState<SyrtisTrendingCategory[]>([]);
   const [hasMore, setHasMore] = useState(false);
-  const [source, setSource] = useState<
-    'hype_leaderboard' | 'live_feed' | 'news_feed' | 'cache' | undefined
-  >();
-  const [upstreamSource, setUpstreamSource] = useState<
-    'hype_leaderboard' | 'live_feed' | 'news_feed' | undefined
-  >();
-  const [stale, setStale] = useState(false);
-  const [fetchedAt, setFetchedAt] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -665,10 +645,6 @@ export function TrendingView({
           return;
         }
         setCategories(res.categories || []);
-        setSource(res.source);
-        setUpstreamSource(res.upstreamSource);
-        setStale(Boolean(res.stale));
-        setFetchedAt(res.fetchedAt);
         setHasMore(Boolean(res.hasMore));
         setItems((prev) => {
           if (isFirstPage) return res.items || [];
@@ -699,8 +675,6 @@ export function TrendingView({
     };
   }, [region, category, page, reloadKey, isJa]);
 
-  const timeLabel = formatFetchedAt(fetchedAt, isJa);
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -713,7 +687,7 @@ export function TrendingView({
                 : 'text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
             }
           >
-            {isJa ? 'トレンド・人気動画' : 'Trending & Popular'}
+            {isJa ? 'トレンド' : 'Trending'}
           </h1>
         </div>
 
@@ -736,30 +710,6 @@ export function TrendingView({
           </select>
         </div>
       </div>
-
-      {(source || timeLabel) && (
-        <div
-          className={`flex flex-wrap items-center gap-2 text-[11px] ${
-            isYt
-              ? 'text-[#aaaaaa]'
-              : 'text-white/60 [text-shadow:0_1px_4px_rgba(0,0,0,0.75)]'
-          }`}
-        >
-          {source && <span>{getSourceLabel(source, upstreamSource, isJa)}</span>}
-          {source && timeLabel && <span aria-hidden="true">·</span>}
-          {timeLabel && (
-            <span className="inline-flex items-center gap-1 tabular-nums">
-              <Clock className="h-3 w-3" />
-              {isJa ? `取得時刻 ${timeLabel}` : `Fetched ${timeLabel}`}
-            </span>
-          )}
-          {stale && (
-            <span className="text-[11px] text-amber-300">
-              {isJa ? 'キャッシュ表示' : 'Stale cache'}
-            </span>
-          )}
-        </div>
-      )}
 
       {categories.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
@@ -1720,7 +1670,14 @@ interface LibraryViewProps {
   isJa: boolean;
   savedPlaylists: SyrtisPlaylist[];
   onRemovePlaylist: (playlist: SyrtisPlaylist) => void;
-  recentVideos: Array<{ videoId: string; title: string; url: string; isShort: boolean }>;
+  recentVideos: Array<{
+    videoId: string;
+    title: string;
+    url: string;
+    isShort: boolean;
+    channelName?: string | null;
+    channelId?: string | null;
+  }>;
   searchHistory: string[];
   onRemoveSearchHistory: (query: string) => void;
   onClearSearchHistory: () => void;
@@ -1908,8 +1865,8 @@ export function LibraryView({
                   title: item.title,
                   description: null,
                   thumbnail: buildYouTubeThumbnailUrl(item.videoId),
-                  channelId: null,
-                  channelName: item.isShort ? 'SyrTube Shorts' : 'SyrTube',
+                  channelId: item.channelId ?? null,
+                  channelName: item.channelName ?? null,
                   channelThumbnail: null,
                   viewCount: null,
                   publishedAt: null,

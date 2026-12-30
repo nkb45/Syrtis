@@ -1637,12 +1637,16 @@ export class YouTubeJsService {
           'video_info'
         );
         const basic = info?.basic_info ?? {};
-        const channelIdRaw = basic.channel_id;
+        const ownerAuthor = info?.secondary_info?.owner?.author ?? {};
+        const channelIdRaw = basic.channel_id ?? ownerAuthor.id;
         const channelId =
           typeof channelIdRaw === 'string' && isValidYouTubeChannelId(channelIdRaw)
             ? channelIdRaw
             : null;
-        const channelName = cleanText(basic.author, 120);
+        const channelName =
+          cleanText(basic.author, 120) ?? cleanText(ownerAuthor.name, 120);
+        const resolvedTitle =
+          cleanText(basic.title, 200) ?? cleanText(info?.primary_info?.title, 200);
         const viewCount = parseLocalizedCount(basic.view_count);
         const duration =
           typeof basic.duration === 'number' && Number.isFinite(basic.duration) && basic.duration > 0
@@ -1651,14 +1655,12 @@ export class YouTubeJsService {
 
         const video: SyrtisVideo = {
           videoId,
-          title: cleanText(basic.title, 200) || `YouTube Video (${videoId})`,
+          title: resolvedTitle || `YouTube Video (${videoId})`,
           description: cleanText(basic.short_description, 4000),
           thumbnail: pickThumbnailUrl(basic.thumbnail, videoId),
           channelId,
           channelName,
-          channelThumbnail: pickThumbnailUrl(
-            info?.secondary_info?.owner?.author?.thumbnails
-          ),
+          channelThumbnail: pickThumbnailUrl(ownerAuthor.thumbnails),
           viewCount,
           viewCountText:
             cleanText(info?.primary_info?.view_count?.short_view_count, 60) ??

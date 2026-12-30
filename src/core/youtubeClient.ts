@@ -13,7 +13,7 @@ export interface SyrtisVideo {
   durationText?: string | null;
   isShort: boolean;
   isLive: boolean;
-  source: 'youtubejs' | 'hype_leaderboard' | 'news_feed' | 'live_feed' | 'history';
+  source: 'youtubejs' | 'hype_leaderboard' | 'invidious_trending' | 'news_feed' | 'live_feed' | 'history';
 }
 
 export interface SyrtisChannel {
@@ -94,8 +94,8 @@ export interface SyrtisTrendingCategory {
 
 export interface YouTubeTrendingResponse {
   ok: boolean;
-  source?: 'hype_leaderboard' | 'live_feed' | 'news_feed' | 'cache';
-  upstreamSource?: 'hype_leaderboard' | 'live_feed' | 'news_feed';
+  source?: 'invidious_trending' | 'hype_leaderboard' | 'live_feed' | 'news_feed' | 'cache';
+  upstreamSource?: 'invidious_trending' | 'hype_leaderboard' | 'live_feed' | 'news_feed';
   stale?: boolean;
   region: string;
   category: string;
@@ -202,7 +202,15 @@ export interface YouTubeVideoResponse {
 }
 
 export type YouTubePlayerEngine = 'ytdlp' | 'iframe';
-export type YouTubeStreamQuality = 'best' | '720p' | '480p' | '360p';
+export type YouTubeStreamQuality =
+  | 'best'
+  | '1080p'
+  | '720p'
+  | '480p'
+  | '360p'
+  | '240p'
+  | '144p'
+  | 'audio';
 
 export interface YouTubeQualityOption {
   quality: YouTubeStreamQuality;
@@ -210,6 +218,7 @@ export interface YouTubeQualityOption {
   mimeType: string;
   height: number | null;
   ext: string;
+  requiresAudio?: boolean;
 }
 
 export interface YouTubeMediaResponse {
@@ -226,10 +235,71 @@ export interface YouTubeMediaResponse {
   error?: string;
 }
 
+export interface WatchedVideoMeta {
+  title?: string;
+  channelName?: string;
+  channelId?: string | null;
+  updatedAt: number;
+}
+
 const PLAYER_ENGINE_STORAGE_KEY = 'syrtis.youtube.playerEngine';
 const SEARCH_HISTORY_STORAGE_KEY = 'syrtis.youtube.searchHistory';
 const SAVED_PLAYLISTS_STORAGE_KEY = 'syrtis.youtube.savedPlaylists';
 const AUTOPLAY_STORAGE_KEY = 'syrtis.youtube.autoplayNext';
+const WATCHED_META_STORAGE_KEY = 'syrtis.youtube.watchedMeta';
+
+export function loadWatchedVideoMetaMap(): Record<string, WatchedVideoMeta> {
+  try {
+    const raw = window.localStorage.getItem(WATCHED_META_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, WatchedVideoMeta>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveWatchedVideoMeta(
+  videoId: string,
+  meta: { title?: string | null; channelName?: string | null; channelId?: string | null }
+): Record<string, WatchedVideoMeta> {
+  const map = loadWatchedVideoMetaMap();
+  if (!videoId) return map;
+  const cleanTitle =
+    meta.title && meta.title.trim() && meta.title.trim() !== `YouTube Video (${videoId})`
+      ? meta.title.trim().slice(0, 200)
+      : undefined;
+  const cleanChannel =
+    meta.channelName && meta.channelName.trim() && meta.channelName.trim() !== 'YouTube'
+      ? meta.channelName.trim().slice(0, 120)
+      : undefined;
+  if (!cleanTitle && !cleanChannel && !meta.channelId) {
+    return map;
+  }
+  const prev = map[videoId];
+  map[videoId] = {
+    title: cleanTitle || prev?.title,
+    channelName: cleanChannel || prev?.channelName,
+    channelId: meta.channelId !== undefined ? (meta.channelId || prev?.channelId || null) : prev?.channelId ?? null,
+    updatedAt: Date.now(),
+  };
+  const keys = Object.keys(map);
+  if (keys.length > 120) {
+    keys
+      .sort((a, b) => (map[a]?.updatedAt || 0) - (map[b]?.updatedAt || 0))
+      .slice(0, keys.length - 120)
+      .forEach((k) => {
+        delete map[k];
+      });
+  }
+  try {
+    window.localStorage.setItem(WATCHED_META_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+  return map;
+}
 
 export function loadSavedYouTubePlayerEngine(): YouTubePlayerEngine | null {
   try {
@@ -377,7 +447,7 @@ export async function fetchYouTubeMedia(
     }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Failed to load Invidious media formats.',
+      error: err instanceof Error ? err.message : 'Failed to load video stream.',
     };
   }
 }

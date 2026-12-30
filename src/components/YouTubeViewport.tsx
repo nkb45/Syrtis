@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -17,6 +18,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  Settings,
   Trash2,
   Volume2,
   VolumeX,
@@ -42,13 +44,16 @@ import {
   loadAutoplayNext,
   loadSavedPlaylists,
   loadSearchHistory,
+  loadWatchedVideoMetaMap,
   removeSearchHistoryItem,
   saveAutoplayNext,
   saveSearchHistoryItem,
+  saveWatchedVideoMeta,
   toggleSavedPlaylist,
   type SyrtisChannel,
   type SyrtisPlaylist,
   type SyrtisVideo,
+  type WatchedVideoMeta,
   type YouTubeDurationFilter,
   type YouTubeQualityOption,
   type YouTubeSearchTypeFilter,
@@ -137,6 +142,8 @@ function YtDlpVideoPlayer({
   const isYt = theme === 'youtube';
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const qualityMenuRef = useRef<HTMLDivElement | null>(null);
   const didApplyInitialStartRef = useRef(false);
   const pendingResumeTimeRef = useRef<number | null>(null);
   const wasPlayingBeforeSwitchRef = useRef(false);
@@ -146,7 +153,8 @@ function YtDlpVideoPlayer({
   const [qualities, setQualities] = useState<YouTubeQualityOption[]>([]);
   const [selectedQuality, setSelectedQuality] = useState<YouTubeStreamQuality>('360p');
   const [mediaLoading, setMediaLoading] = useState(true);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -166,7 +174,8 @@ function YtDlpVideoPlayer({
     pendingResumeTimeRef.current = null;
     wasPlayingBeforeSwitchRef.current = false;
     setMediaLoading(true);
-    setErrorCode(null);
+    setIsBuffering(false);
+    setQualityMenuOpen(false);
     setErrorMessage(null);
     setQualities([]);
     setSelectedQuality('360p');
@@ -178,20 +187,14 @@ function YtDlpVideoPlayer({
       .then((res) => {
         if (cancelled) return;
         if (!res.ok || !res.qualities || res.qualities.length === 0) {
-          setErrorCode(res.code || 'INVIDIOUS_FAILED');
           setErrorMessage(
-            res.code === 'INVIDIOUS_UNAVAILABLE'
+            res.code === 'NO_COMPATIBLE_FORMAT'
               ? isJa
-                ? 'このサーバーでは Invidious 再生が無効化されています。'
-                : 'Invidious playback is disabled on this server.'
-              : res.code === 'NO_COMPATIBLE_FORMAT'
-                ? isJa
-                  ? 'この動画には Invidious で直接再生できる非DRMプログレッシブ形式が見つかりませんでした。'
-                  : 'No progressive non-DRM format was found for this video via Invidious.'
-                : res.error ||
-                  (isJa
-                    ? 'Invidious で動画情報を取得できませんでした。'
-                    : 'Unable to resolve playable formats with Invidious.')
+                ? 'この動画は現在再生できない形式です。'
+                : 'This video format is currently unavailable.'
+              : isJa
+                ? '動画を読み込めませんでした。再試行してください。'
+                : 'Unable to load this video. Please retry.'
           );
           setMediaLoading(false);
           return;
@@ -212,11 +215,10 @@ function YtDlpVideoPlayer({
       .catch(() => {
         if (cancelled) return;
         setMediaLoading(false);
-        setErrorCode('INVIDIOUS_FAILED');
         setErrorMessage(
           isJa
-            ? 'Invidious API との通信に失敗しました。'
-            : 'Failed to contact the server Invidious endpoint.'
+            ? '動画を読み込めませんでした。再試行してください。'
+            : 'Unable to load this video. Please retry.'
         );
       });
 
@@ -234,10 +236,76 @@ function YtDlpVideoPlayer({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  useEffect(() => {
+    if (!qualityMenuOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (qualityMenuRef.current && !qualityMenuRef.current.contains(ev.target as Node)) {
+        setQualityMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: globalThis.KeyboardEvent) => {
+      if (ev.key === 'Escape') setQualityMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [qualityMenuOpen]);
+
+  const selectedOption = qualities.find((q) => q.quality === selectedQuality) ?? qualities[0];
+  const needsSeparateAudio = Boolean(selectedOption?.requiresAudio);
+
   const streamUrl =
     !mediaLoading && !errorMessage && qualities.length > 0
       ? `${buildYouTubeStreamUrl(videoId, selectedQuality)}&r=${reloadKey}-${retryCount}`
       : null;
+
+  const audioStreamUrl =
+    needsSeparateAudio && streamUrl
+      ? `${buildYouTubeStreamUrl(videoId, 'audio')}&r=${reloadKey}-${retryCount}`
+      : null;
+
+  const syncAudioElement = useCallback(
+    (action: 'play' | 'pause' | 'seek' | 'volume', time?: number) => {
+      const a = audioRef.current;
+      const v = videoRef.current;
+      if (!a || !audioStreamUrl) return;
+      if (action === 'volume' && v) {
+        a.muted = v.muted;
+        a.volume = v.volume;
+        return;
+      }
+      if (action === 'seek' && typeof time === 'number' && Number.isFinite(time)) {
+        try {
+          a.currentTime = time;
+        } catch {
+          // ignore seek errors
+        }
+        return;
+      }
+      if (action === 'pause') {
+        a.pause();
+        return;
+      }
+      if (action === 'play') {
+        if (v) {
+          a.muted = v.muted;
+          a.volume = v.volume;
+          if (Math.abs((a.currentTime || 0) - (v.currentTime || 0)) > 0.35) {
+            try {
+              a.currentTime = v.currentTime;
+            } catch {
+              // ignore seek errors
+            }
+          }
+        }
+        void a.play().catch(() => {});
+      }
+    },
+    [audioStreamUrl]
+  );
 
   const handleLoadedMetadata = () => {
     const el = videoRef.current;
@@ -245,24 +313,29 @@ function YtDlpVideoPlayer({
     if (Number.isFinite(el.duration) && el.duration > 0) {
       setDuration(el.duration);
     }
+    let targetTime: number | null = null;
+    let shouldPlay = false;
     if (pendingResumeTimeRef.current !== null) {
-      try {
-        el.currentTime = pendingResumeTimeRef.current;
-      } catch {
-        // ignore seek errors
-      }
+      targetTime = pendingResumeTimeRef.current;
       pendingResumeTimeRef.current = null;
-      if (wasPlayingBeforeSwitchRef.current) {
-        wasPlayingBeforeSwitchRef.current = false;
-        void el.play().catch(() => {});
-      }
+      shouldPlay = wasPlayingBeforeSwitchRef.current;
+      wasPlayingBeforeSwitchRef.current = false;
     } else if (!didApplyInitialStartRef.current && startSeconds && startSeconds > 0) {
       didApplyInitialStartRef.current = true;
+      targetTime = Math.floor(startSeconds);
+    }
+    if (targetTime !== null) {
       try {
-        el.currentTime = Math.floor(startSeconds);
+        el.currentTime = targetTime;
       } catch {
         // ignore seek errors
       }
+      syncAudioElement('seek', targetTime);
+    }
+    syncAudioElement('volume');
+    if (shouldPlay) {
+      void el.play().catch(() => {});
+      syncAudioElement('play');
     }
   };
 
@@ -281,6 +354,9 @@ function YtDlpVideoPlayer({
     if (!el) return;
     el.muted = !el.muted;
     setIsMuted(el.muted);
+    if (audioRef.current) {
+      audioRef.current.muted = el.muted;
+    }
   }, []);
 
   const handleSeek = (value: number) => {
@@ -289,18 +365,23 @@ function YtDlpVideoPlayer({
     try {
       el.currentTime = value;
       setCurrentTime(value);
+      syncAudioElement('seek', value);
     } catch {
       // ignore seek errors
     }
   };
 
   const handleQualityChange = (next: YouTubeStreamQuality) => {
+    setQualityMenuOpen(false);
     if (next === selectedQuality) return;
     const el = videoRef.current;
     if (el) {
       pendingResumeTimeRef.current = el.currentTime || 0;
       wasPlayingBeforeSwitchRef.current = !el.paused && !el.ended;
+      el.pause();
     }
+    audioRef.current?.pause();
+    setIsBuffering(true);
     setSelectedQuality(next);
   };
 
@@ -322,15 +403,22 @@ function YtDlpVideoPlayer({
     ? buildYouTubeShortsUrl(videoId)
     : buildYouTubeWatchUrl(videoId, startSeconds);
 
+  const currentQualityShort =
+    selectedOption?.quality === 'best'
+      ? selectedOption.height
+        ? `${selectedOption.height}p`
+        : 'HD'
+      : selectedOption?.quality || selectedQuality;
+
   return (
     <div
       ref={wrapperRef}
-      className={`flex flex-col overflow-hidden bg-black ${
+      className={`flex flex-col overflow-visible bg-black ${
         isYt ? 'rounded-xl' : 'rounded-xl border border-white/10'
       } ${isShort ? 'mx-auto w-full max-w-[380px]' : 'w-full'}`}
     >
       <div
-        className={`relative w-full bg-black ${
+        className={`relative w-full overflow-hidden rounded-t-xl bg-black ${
           isFullscreen
             ? 'flex-1'
             : isShort
@@ -343,30 +431,65 @@ function YtDlpVideoPlayer({
             key={streamUrl}
             ref={videoRef}
             src={streamUrl}
-            poster={buildYouTubeThumbnailUrl(videoId)}
+            muted={needsSeparateAudio ? true : isMuted}
             playsInline
             preload="metadata"
             onClick={handleTogglePlay}
             onLoadedMetadata={handleLoadedMetadata}
-            onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
+            onCanPlay={() => setIsBuffering(false)}
+            onWaiting={() => {
+              setIsBuffering(true);
+              syncAudioElement('pause');
+            }}
+            onPlaying={() => {
+              setIsBuffering(false);
+              setIsPlaying(true);
+              syncAudioElement('play');
+            }}
+            onPlay={() => {
+              setIsPlaying(true);
+              syncAudioElement('play');
+            }}
+            onPause={() => {
+              setIsPlaying(false);
+              syncAudioElement('pause');
+            }}
+            onSeeked={(e) => syncAudioElement('seek', e.currentTarget.currentTime)}
             onEnded={() => {
               setIsPlaying(false);
+              syncAudioElement('pause');
               onEndedRef.current?.();
             }}
-            onVolumeChange={(e) => setIsMuted(e.currentTarget.muted)}
-            onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+            onVolumeChange={(e) => {
+              if (!needsSeparateAudio) {
+                setIsMuted(e.currentTarget.muted);
+              } else if (audioRef.current) {
+                audioRef.current.volume = e.currentTarget.volume;
+              }
+            }}
+            onTimeUpdate={(e) => {
+              const t = e.currentTarget.currentTime;
+              setCurrentTime(t);
+              const a = audioRef.current;
+              if (audioStreamUrl && a && !a.paused && Math.abs((a.currentTime || 0) - t) > 0.4) {
+                try {
+                  a.currentTime = t;
+                } catch {
+                  // ignore drift correction errors
+                }
+              }
+            }}
             onDurationChange={(e) => {
               if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
                 setDuration(e.currentTarget.duration);
               }
             }}
             onError={() => {
-              setErrorCode('STREAM_FAILED');
+              setIsBuffering(false);
               setErrorMessage(
                 isJa
-                  ? 'Invidious ストリームの再生に失敗しました。再試行してください。'
-                  : 'Failed to play the Invidious stream. Please retry.'
+                  ? '動画を再生できませんでした。再試行してください。'
+                  : 'Failed to play this video. Please retry.'
               );
               setIsPlaying(false);
             }}
@@ -374,38 +497,44 @@ function YtDlpVideoPlayer({
           />
         )}
 
-        {mediaLoading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-neutral-950/90 p-6 text-center">
-            <img
-              src={buildYouTubeThumbnailUrl(videoId)}
-              alt=""
-              className="h-28 w-auto rounded-lg object-cover opacity-40"
-            />
-            <div className="flex items-center gap-2 text-xs text-white/80">
-              <RefreshCw className="h-3.5 w-3.5 animate-spin text-white/85" />
-              <span>
-                {isJa ? 'Invidious でストリームを準備中...' : 'Resolving stream via Invidious...'}
-              </span>
-            </div>
+        {audioStreamUrl && (
+          <audio
+            key={audioStreamUrl}
+            ref={audioRef}
+            src={audioStreamUrl}
+            muted={isMuted}
+            preload="metadata"
+            onLoadedMetadata={() => {
+              const v = videoRef.current;
+              const a = audioRef.current;
+              if (!v || !a) return;
+              a.muted = isMuted;
+              a.volume = v.volume;
+              try {
+                a.currentTime = v.currentTime || 0;
+              } catch {
+                // ignore seek errors
+              }
+              if (!v.paused && !v.ended) {
+                void a.play().catch(() => {});
+              }
+            }}
+            className="hidden"
+          />
+        )}
+
+        {(mediaLoading || (isBuffering && !errorMessage)) && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/40">
+            <RefreshCw className="h-6 w-6 animate-spin text-white/75" />
           </div>
         )}
 
         {!mediaLoading && errorMessage && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-neutral-950/95 p-5 text-center">
-            <img
-              src={buildYouTubeThumbnailUrl(videoId)}
-              alt=""
-              className="h-24 w-auto rounded-lg object-cover opacity-45"
-            />
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-neutral-950 p-5 text-center">
             <div className="flex max-w-md items-start gap-2 text-xs leading-relaxed text-red-300">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
               <span>{errorMessage}</span>
             </div>
-            {errorCode === 'INVIDIOUS_UNAVAILABLE' && (
-              <p className="max-w-md rounded-lg border border-white/10 bg-white/5 px-3 py-2 font-mono text-[11px] text-white/70">
-                INVIDIOUS_BASE_URL=https://invidious.example
-              </p>
-            )}
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
@@ -447,7 +576,7 @@ function YtDlpVideoPlayer({
       )}
 
       <div
-        className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 ${
+        className={`relative flex flex-wrap items-center justify-between gap-2 rounded-b-xl px-3 py-2 ${
           isYt
             ? 'bg-[#181818]'
             : 'border-t border-white/[0.12] bg-black/45 backdrop-blur-xl'
@@ -476,7 +605,17 @@ function YtDlpVideoPlayer({
           </button>
           <button
             type="button"
-            onClick={handleToggleMute}
+            onClick={() => {
+              if (needsSeparateAudio) {
+                setIsMuted((prev) => {
+                  const next = !prev;
+                  if (audioRef.current) audioRef.current.muted = next;
+                  return next;
+                });
+              } else {
+                handleToggleMute();
+              }
+            }}
             disabled={!streamUrl || Boolean(errorMessage)}
             aria-label={isMuted ? (isJa ? 'ミュート解除' : 'Unmute') : isJa ? 'ミュート' : 'Mute'}
             className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white/85 hover:bg-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
@@ -486,19 +625,56 @@ function YtDlpVideoPlayer({
         </div>
 
         <div className="flex items-center gap-1.5">
-          {qualities.length > 1 && (
-            <select
-              value={selectedQuality}
-              onChange={(e) => handleQualityChange(e.target.value as YouTubeStreamQuality)}
-              aria-label={isJa ? '画質' : 'Quality'}
-              className="h-8 cursor-pointer rounded-lg border border-white/10 bg-[#222222] px-2 text-xs text-white focus:border-white/45 focus:outline-none"
-            >
-              {qualities.map((q) => (
-                <option key={q.quality} value={q.quality}>
-                  {q.label}
-                </option>
-              ))}
-            </select>
+          {qualities.length > 0 && (
+            <div ref={qualityMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setQualityMenuOpen((prev) => !prev)}
+                aria-label={isJa ? '画質を変更' : 'Change quality'}
+                aria-expanded={qualityMenuOpen}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-white/10 px-2.5 text-xs font-medium text-white/90 hover:bg-white/20 hover:text-white"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                <span className="tabular-nums">{currentQualityShort}</span>
+              </button>
+              {qualityMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label={isJa ? '画質' : 'Quality'}
+                  className="absolute right-0 bottom-10 z-50 min-w-[132px] overflow-hidden rounded-xl border border-white/15 bg-[#1b1b1b]/95 py-1 shadow-[0_12px_32px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+                >
+                  <div className="border-b border-white/10 px-3 py-1.5 text-[11px] font-medium text-white/55">
+                    {isJa ? '画質' : 'Quality'}
+                  </div>
+                  {qualities.map((q) => {
+                    const active = q.quality === selectedQuality;
+                    const display =
+                      q.quality === 'best'
+                        ? q.height
+                          ? `${q.height}p`
+                          : q.label
+                        : q.quality;
+                    return (
+                      <button
+                        key={q.quality}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => handleQualityChange(q.quality)}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2 text-left text-xs transition-colors ${
+                          active
+                            ? 'bg-white/15 font-semibold text-white'
+                            : 'text-white/80 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        <span className="tabular-nums">{display}</span>
+                        {active && <Check className="h-3.5 w-3.5 shrink-0 text-white" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
           {onSwitchMode && switchModeLabel && (
             <button
@@ -582,6 +758,9 @@ export function YouTubeViewport({
   const [searchHistory, setSearchHistory] = useState<string[]>(() => loadSearchHistory());
   const [savedPlaylists, setSavedPlaylists] = useState<SyrtisPlaylist[]>(() => loadSavedPlaylists());
   const [autoplayNext, setAutoplayNext] = useState<boolean>(() => loadAutoplayNext());
+  const [watchedMetaMap, setWatchedMetaMap] = useState<Record<string, WatchedVideoMeta>>(() =>
+    loadWatchedVideoMetaMap()
+  );
   const [region, setRegion] = useState<string>('JP');
 
   // Search state
@@ -649,20 +828,55 @@ export function YouTubeViewport({
     setSearchHistory(clearSearchHistory());
   }, []);
 
+  const activeVideoIdRef = useRef(parsed.videoId);
+  activeVideoIdRef.current = parsed.videoId;
+
+  const isPlaceholderTitle = (t: string | undefined | null, vid: string) =>
+    !t || !t.trim() || t.trim() === `YouTube Video (${vid})` || t.trim() === `SyrTube (${vid})`;
+  const isPlaceholderChannel = (c: string | undefined | null) =>
+    !c || !c.trim() || c.trim() === 'YouTube' || c.trim() === 'SyrTube';
+
   const handlePlayerMetaHint = useCallback(
     (meta: { title?: string; channelTitle?: string; durationSeconds?: number | null }) => {
-      if (meta.title) {
-        onTitleUpdateRef.current?.(meta.title);
+      const vid = activeVideoIdRef.current;
+      if (!vid) return;
+      const realTitle = !isPlaceholderTitle(meta.title, vid) ? meta.title!.trim() : undefined;
+      const realChannel = !isPlaceholderChannel(meta.channelTitle)
+        ? meta.channelTitle!.trim()
+        : undefined;
+
+      if (realTitle) {
+        onTitleUpdateRef.current?.(realTitle);
+      }
+      if (realTitle || realChannel) {
+        setWatchedMetaMap(
+          saveWatchedVideoMeta(vid, {
+            title: realTitle,
+            channelName: realChannel,
+          })
+        );
       }
       setVideoDetail((prev) => {
-        if (!prev) return prev;
+        if (!prev || prev.videoId !== vid) {
+          if (!realTitle && !realChannel && !meta.durationSeconds) return prev;
+          return {
+            videoId: vid,
+            title: realTitle || '',
+            channelTitle: realChannel || '',
+            thumbnailUrl: buildYouTubeThumbnailUrl(vid),
+            publishedAt: null,
+            durationSeconds: meta.durationSeconds ?? null,
+            viewCount: null,
+            description: '',
+            metadataSource: 'invidious',
+          };
+        }
         return {
           ...prev,
-          title:
-            prev.metadataSource === 'fallback' && meta.title ? meta.title : prev.title,
+          title: isPlaceholderTitle(prev.title, vid) && realTitle ? realTitle : prev.title,
           channelTitle:
-            prev.metadataSource === 'fallback' && meta.channelTitle
-              ? meta.channelTitle
+            isPlaceholderChannel(prev.channelTitle) && realChannel
+              ? realChannel
               : prev.channelTitle,
           durationSeconds: prev.durationSeconds ?? meta.durationSeconds ?? null,
         };
@@ -744,28 +958,69 @@ export function YouTubeViewport({
     };
   }, [searchDraft, searchFocused, region]);
 
-  // Recent watched YouTube entries derived from existing libraryHistory
+  // Lookup table from currently loaded lists so Recently Watched shows real channel names even for older history items.
+  const knownVideoMap = useMemo(() => {
+    const map = new Map<string, { title?: string; channelName?: string | null; channelId?: string | null }>();
+    const ingest = (list: SyrtisVideo[]) => {
+      for (const v of list) {
+        if (!v?.videoId) continue;
+        map.set(v.videoId, {
+          title: v.title,
+          channelName: v.channelName,
+          channelId: v.channelId,
+        });
+      }
+    };
+    ingest(homeTrending);
+    ingest(searchVideos);
+    ingest(relatedVideos);
+    ingest(sameChannelVideos);
+    ingest(activePlaylistItems);
+    return map;
+  }, [homeTrending, searchVideos, relatedVideos, sameChannelVideos, activePlaylistItems]);
+
+  // Recent watched YouTube entries derived from existing libraryHistory enriched with cached channel metadata
   const recentYouTubeVideos = useMemo(() => {
     const seen = new Set<string>();
-    const out: Array<{ videoId: string; title: string; url: string; isShort: boolean }> = [];
+    const out: Array<{
+      videoId: string;
+      title: string;
+      url: string;
+      isShort: boolean;
+      channelName: string | null;
+      channelId: string | null;
+    }> = [];
     for (const item of libraryHistory) {
       const p = parseYouTubeUrl(item.url);
       if (!p?.videoId || seen.has(p.videoId)) continue;
       seen.add(p.videoId);
-      const cleanTitle =
+      const cached = watchedMetaMap[p.videoId];
+      const known = knownVideoMap.get(p.videoId);
+      const rawHistoryTitle =
         item.title && !item.title.startsWith('http')
           ? item.title.replace(/^((SyrTube|SyrtisPlayer)(\s+Shorts)?|YouTube|Shorts)\s*·\s*/i, '')
-          : p.videoId;
+          : '';
+      const validHistoryTitle =
+        rawHistoryTitle &&
+        rawHistoryTitle !== `YouTube Video (${p.videoId})` &&
+        rawHistoryTitle !== `SyrTube (${p.videoId})`
+          ? rawHistoryTitle
+          : '';
+      const cleanTitle = cached?.title || known?.title || validHistoryTitle || p.videoId;
+      const channelName = cached?.channelName || known?.channelName || null;
+      const channelId = cached?.channelId || known?.channelId || null;
       out.push({
         videoId: p.videoId,
         title: cleanTitle,
         url: p.canonicalUrl,
         isShort: p.view === 'shorts',
+        channelName,
+        channelId,
       });
       if (out.length >= 24) break;
     }
     return out;
-  }, [libraryHistory]);
+  }, [libraryHistory, watchedMetaMap, knownVideoMap]);
 
   useEffect(() => {
     if (parsed.view !== 'home') return;
@@ -909,21 +1164,57 @@ export function YouTubeViewport({
 
   // Load video metadata for Watch / Shorts view
   useEffect(() => {
-    if (!parsed.videoId) {
+    const vid = parsed.videoId;
+    if (!vid) {
       setVideoDetail(null);
       return;
     }
     const controller = new AbortController();
     let cancelled = false;
+    setVideoDetail((prev) => (prev?.videoId === vid ? prev : null));
     setVideoLoading(true);
     onLoadingChangeRef.current?.(true);
 
-    fetchYouTubeVideoMeta(parsed.videoId, controller.signal)
+    fetchYouTubeVideoMeta(vid, controller.signal)
       .then((res) => {
         if (cancelled) return;
         if (res.ok && res.video) {
-          setVideoDetail(res.video);
-          onTitleUpdateRef.current?.(res.video.title);
+          const incoming = res.video;
+          const incomingRealTitle = !isPlaceholderTitle(incoming.title, vid)
+            ? incoming.title.trim()
+            : '';
+          const incomingRealChannel = !isPlaceholderChannel(incoming.channelTitle)
+            ? incoming.channelTitle.trim()
+            : '';
+          setVideoDetail((prev) => {
+            const sameVid = prev && prev.videoId === vid;
+            const mergedTitle =
+              incomingRealTitle || (sameVid && !isPlaceholderTitle(prev.title, vid) ? prev.title : '');
+            const mergedChannel =
+              incomingRealChannel ||
+              (sameVid && !isPlaceholderChannel(prev.channelTitle) ? prev.channelTitle : '');
+            const mergedDuration =
+              incoming.durationSeconds ?? (sameVid ? prev.durationSeconds : null) ?? null;
+            return {
+              ...incoming,
+              title: mergedTitle,
+              channelTitle: mergedChannel,
+              durationSeconds: mergedDuration,
+            };
+          });
+          const bestTitle = incomingRealTitle || '';
+          if (bestTitle) {
+            onTitleUpdateRef.current?.(bestTitle);
+          }
+          if (incomingRealTitle || incomingRealChannel || incoming.channelId) {
+            setWatchedMetaMap(
+              saveWatchedVideoMeta(vid, {
+                title: incomingRealTitle || undefined,
+                channelName: incomingRealChannel || undefined,
+                channelId: incoming.channelId ?? null,
+              })
+            );
+          }
         }
         setVideoLoading(false);
         onLoadingChangeRef.current?.(false);
@@ -1706,7 +1997,7 @@ export function YouTubeViewport({
                           : 'text-base font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.75)]'
                       }
                     >
-                      {isJa ? 'トレンド・人気動画' : 'Trending & Popular'}
+                      {isJa ? 'トレンド' : 'Trending'}
                     </h1>
                   </div>
                   <button
@@ -1830,8 +2121,8 @@ export function YouTubeViewport({
                           title: item.title,
                           description: null,
                           thumbnail: buildYouTubeThumbnailUrl(item.videoId),
-                          channelId: null,
-                          channelName: item.isShort ? 'SyrTube Shorts' : 'SyrTube',
+                          channelId: item.channelId,
+                          channelName: item.channelName,
                           channelThumbnail: null,
                           viewCount: null,
                           publishedAt: null,
@@ -1950,13 +2241,11 @@ export function YouTubeViewport({
 
                 {isYtTheme ? (
                   <div className="space-y-3">
-                    <h1 className="text-[20px] leading-snug font-bold tracking-tight text-[#f1f1f1]">
+                    <h1 className="min-h-[28px] text-[20px] leading-snug font-bold tracking-tight text-[#f1f1f1]">
                       {videoDetail?.title ||
-                        (videoLoading
-                          ? isJa
-                            ? '動画情報を読み込み中...'
-                            : 'Loading video info...'
-                          : `SyrTube (${parsed.videoId})`)}
+                        watchedMetaMap[parsed.videoId]?.title ||
+                        knownVideoMap.get(parsed.videoId)?.title ||
+                        (videoLoading ? '' : '')}
                     </h1>
 
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1970,21 +2259,43 @@ export function YouTubeViewport({
                           />
                         ) : (
                           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#272727] text-sm font-semibold text-[#f1f1f1]">
-                            {(videoDetail?.channelTitle || 'S')[0].toUpperCase()}
+                            {(
+                              videoDetail?.channelTitle ||
+                              watchedMetaMap[parsed.videoId]?.channelName ||
+                              knownVideoMap.get(parsed.videoId)?.channelName ||
+                              ''
+                            )
+                              .slice(0, 1)
+                              .toUpperCase()}
                           </span>
                         )}
                         <div>
-                          {videoDetail?.channelId ? (
+                          {(videoDetail?.channelId ||
+                            watchedMetaMap[parsed.videoId]?.channelId ||
+                            knownVideoMap.get(parsed.videoId)?.channelId) ? (
                             <button
                               type="button"
-                              onClick={() => onNavigate(buildYouTubeChannelUrl(videoDetail.channelId!))}
+                              onClick={() =>
+                                onNavigate(
+                                  buildYouTubeChannelUrl(
+                                    (videoDetail?.channelId ||
+                                      watchedMetaMap[parsed.videoId!]?.channelId ||
+                                      knownVideoMap.get(parsed.videoId!)?.channelId)!
+                                  )
+                                )
+                              }
                               className="cursor-pointer text-left text-[15px] font-semibold text-[#f1f1f1] hover:underline"
                             >
-                              {videoDetail.channelTitle || videoDetail.channelId}
+                              {videoDetail?.channelTitle ||
+                                watchedMetaMap[parsed.videoId]?.channelName ||
+                                knownVideoMap.get(parsed.videoId)?.channelName}
                             </button>
                           ) : (
                             <p className="text-[15px] font-semibold text-[#f1f1f1]">
-                              {videoDetail?.channelTitle || 'YouTube'}
+                              {videoDetail?.channelTitle ||
+                                watchedMetaMap[parsed.videoId]?.channelName ||
+                                knownVideoMap.get(parsed.videoId)?.channelName ||
+                                ''}
                             </p>
                           )}
                           {videoDetail?.durationSeconds ? (
@@ -2058,13 +2369,11 @@ export function YouTubeViewport({
                   </div>
                 ) : (
                   <div className={`rounded-2xl p-4 sm:p-5 ${GLASS_CARD}`}>
-                    <h1 className="text-lg font-semibold leading-snug text-white sm:text-xl">
+                    <h1 className="min-h-[28px] text-lg font-semibold leading-snug text-white sm:text-xl">
                       {videoDetail?.title ||
-                        (videoLoading
-                          ? isJa
-                            ? '動画情報を読み込み中...'
-                            : 'Loading video info...'
-                          : `SyrTube (${parsed.videoId})`)}
+                        watchedMetaMap[parsed.videoId]?.title ||
+                        knownVideoMap.get(parsed.videoId)?.title ||
+                        ''}
                     </h1>
 
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.12] pb-3">
@@ -2078,21 +2387,43 @@ export function YouTubeViewport({
                           />
                         ) : (
                           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/15 text-sm font-semibold text-white/90">
-                            {(videoDetail?.channelTitle || 'S')[0].toUpperCase()}
+                            {(
+                              videoDetail?.channelTitle ||
+                              watchedMetaMap[parsed.videoId]?.channelName ||
+                              knownVideoMap.get(parsed.videoId)?.channelName ||
+                              ''
+                            )
+                              .slice(0, 1)
+                              .toUpperCase()}
                           </span>
                         )}
                         <div>
-                          {videoDetail?.channelId ? (
+                          {(videoDetail?.channelId ||
+                            watchedMetaMap[parsed.videoId]?.channelId ||
+                            knownVideoMap.get(parsed.videoId)?.channelId) ? (
                             <button
                               type="button"
-                              onClick={() => onNavigate(buildYouTubeChannelUrl(videoDetail.channelId!))}
+                              onClick={() =>
+                                onNavigate(
+                                  buildYouTubeChannelUrl(
+                                    (videoDetail?.channelId ||
+                                      watchedMetaMap[parsed.videoId!]?.channelId ||
+                                      knownVideoMap.get(parsed.videoId!)?.channelId)!
+                                  )
+                                )
+                              }
                               className="cursor-pointer text-left text-sm font-medium text-white hover:underline"
                             >
-                              {videoDetail.channelTitle || videoDetail.channelId}
+                              {videoDetail?.channelTitle ||
+                                watchedMetaMap[parsed.videoId]?.channelName ||
+                                knownVideoMap.get(parsed.videoId)?.channelName}
                             </button>
                           ) : (
                             <p className="text-sm font-medium text-white">
-                              {videoDetail?.channelTitle || 'YouTube'}
+                              {videoDetail?.channelTitle ||
+                                watchedMetaMap[parsed.videoId]?.channelName ||
+                                knownVideoMap.get(parsed.videoId)?.channelName ||
+                                ''}
                             </p>
                           )}
                           <div className="flex flex-wrap items-center gap-2 text-xs text-white/60">
@@ -2290,8 +2621,8 @@ export function YouTubeViewport({
                             title: item.title,
                             description: null,
                             thumbnail: buildYouTubeThumbnailUrl(item.videoId),
-                            channelId: null,
-                            channelName: item.isShort ? 'Shorts' : 'SyrTube',
+                            channelId: item.channelId,
+                            channelName: item.channelName,
                             channelThumbnail: null,
                             viewCount: null,
                             publishedAt: null,
@@ -2329,20 +2660,38 @@ export function YouTubeViewport({
                       isYtTheme ? 'bg-[#181818]' : GLASS_CARD
                     }`}
                   >
-                    <h1 className="text-sm font-semibold text-white">
-                      {videoDetail?.title || `SyrTube Shorts (${parsed.videoId})`}
+                    <h1 className="min-h-[20px] text-sm font-semibold text-white">
+                      {videoDetail?.title ||
+                        watchedMetaMap[parsed.videoId]?.title ||
+                        knownVideoMap.get(parsed.videoId)?.title ||
+                        ''}
                     </h1>
-                    {videoDetail?.channelId ? (
+                    {(videoDetail?.channelId ||
+                      watchedMetaMap[parsed.videoId]?.channelId ||
+                      knownVideoMap.get(parsed.videoId)?.channelId) ? (
                       <button
                         type="button"
-                        onClick={() => onNavigate(buildYouTubeChannelUrl(videoDetail.channelId!))}
+                        onClick={() =>
+                          onNavigate(
+                            buildYouTubeChannelUrl(
+                              (videoDetail?.channelId ||
+                                watchedMetaMap[parsed.videoId!]?.channelId ||
+                                knownVideoMap.get(parsed.videoId!)?.channelId)!
+                            )
+                          )
+                        }
                         className="mt-1 cursor-pointer text-xs text-white/65 hover:text-white hover:underline"
                       >
-                        {videoDetail.channelTitle || videoDetail.channelId}
+                        {videoDetail?.channelTitle ||
+                          watchedMetaMap[parsed.videoId]?.channelName ||
+                          knownVideoMap.get(parsed.videoId)?.channelName}
                       </button>
                     ) : (
                       <p className="mt-1 text-xs text-white/60">
-                        {videoDetail?.channelTitle || 'YouTube'}
+                        {videoDetail?.channelTitle ||
+                          watchedMetaMap[parsed.videoId]?.channelName ||
+                          knownVideoMap.get(parsed.videoId)?.channelName ||
+                          ''}
                       </p>
                     )}
                     {recentYouTubeVideos.length > 1 && shortsIndex !== -1 && (
@@ -2406,8 +2755,8 @@ export function YouTubeViewport({
                             title: item.title,
                             description: null,
                             thumbnail: buildYouTubeThumbnailUrl(item.videoId),
-                            channelId: null,
-                            channelName: item.isShort ? 'SyrTube Shorts' : 'SyrTube',
+                            channelId: item.channelId,
+                            channelName: item.channelName,
                             channelThumbnail: null,
                             viewCount: null,
                             publishedAt: null,
@@ -2610,8 +2959,8 @@ export function YouTubeViewport({
                       }`}
                     >
                       {isJa
-                        ? 'APIキー不要で動画・チャンネル・プレイリストを検索できます。'
-                        : 'Search videos, channels, and playlists without an API key.'}
+                        ? '動画・チャンネル・プレイリストを検索できます。'
+                        : 'Search videos, channels, and playlists.'}
                     </p>
                   </div>
 

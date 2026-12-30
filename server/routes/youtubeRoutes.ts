@@ -49,7 +49,16 @@ const CACHE_MAX_ENTRIES = 120;
 const VALID_RANGE_HEADER_RE = /^bytes=\d*-\d*$/;
 const VALID_CONTENT_RANGE_RE = /^bytes (?:\d+-\d+|\*)\/(?:\d+|\*)$/;
 const ALLOWED_MEDIA_EXTS = new Set(['mp4', 'webm']);
-const ALLOWED_STREAM_QUALITIES = new Set<YouTubeStreamQuality>(['best', '720p', '480p', '360p']);
+const ALLOWED_STREAM_QUALITIES = new Set<YouTubeStreamQuality>([
+  'best',
+  '1080p',
+  '720p',
+  '480p',
+  '360p',
+  '240p',
+  '144p',
+  'audio',
+]);
 const DEFAULT_STREAM_QUALITY: YouTubeStreamQuality = '360p';
 
 export const DEFAULT_INVIDIOUS_INSTANCES = [
@@ -87,7 +96,15 @@ export interface YouTubeVideoDetail extends YouTubeVideoSummary {
   metadataSource: 'youtubejs' | 'invidious' | 'ytdlp' | 'fallback';
 }
 
-export type YouTubeStreamQuality = 'best' | '720p' | '480p' | '360p';
+export type YouTubeStreamQuality =
+  | 'best'
+  | '1080p'
+  | '720p'
+  | '480p'
+  | '360p'
+  | '240p'
+  | '144p'
+  | 'audio';
 
 export interface YouTubeStreamCandidate {
   quality: YouTubeStreamQuality;
@@ -96,6 +113,7 @@ export interface YouTubeStreamCandidate {
   mimeType: string;
   height: number | null;
   ext: string;
+  requiresAudio?: boolean;
 }
 
 export interface ResolvedInvidiousMedia {
@@ -106,6 +124,7 @@ export interface ResolvedInvidiousMedia {
   instanceOrigin?: string;
   defaultQuality: YouTubeStreamQuality;
   candidates: YouTubeStreamCandidate[];
+  audioCandidate?: { url: string; mimeType: string; ext: string };
   metadata: YouTubeVideoDetail;
 }
 
@@ -149,7 +168,9 @@ interface CacheEntry<T> {
 
 const videoCache = new Map<string, CacheEntry<YouTubeVideoDetail>>();
 const mediaCache = new Map<string, CacheEntry<ResolvedInvidiousMedia>>();
+const invidiousTrendingCache = new Map<string, CacheEntry<{ fetchedAt: string; items: SyrtisVideo[] }>>();
 let discoveredInvidiousCache: { instances: string[]; expiresAt: number } | null = null;
+const INVIDIOUS_TRENDING_CACHE_TTL_MS = 10 * 60 * 1000;
 
 function getCached<T>(cache: Map<string, CacheEntry<T>>, key: string): T | null {
   const entry = cache.get(key);
@@ -179,6 +200,7 @@ function setCached<T>(
 export function clearYouTubeCaches(): void {
   videoCache.clear();
   mediaCache.clear();
+  invidiousTrendingCache.clear();
   discoveredInvidiousCache = null;
 }
 
@@ -775,13 +797,165 @@ export function extractInvidiousCandidates(
     });
   }
 
-  // Keep 360p first when present so UI and default stream selection prefer 360p.
+  // Keep progressive 360p first when present so default playback uses a single stream.
   out.sort((a, b) => {
     if (a.quality === DEFAULT_STREAM_QUALITY) return -1;
     if (b.quality === DEFAULT_STREAM_QUALITY) return 1;
     return (b.height ?? 0) - (a.height ?? 0);
   });
 
+  return out;
+}
+
+function extractInvidiousAudioCandidate(
+  rawJson: Record<string, unknown>,
+  instanceOrigin?: string
+): { url: string; mimeType: string; ext: string } | undefined {
+  const adaptive = Array.isArray(rawJson.adaptiveFormats) ? rawJson.adaptiveFormats : [];
+  const trustedOrigin = normalizeTrustedInstanceOrigin(instanceOrigin);
+  const audioPool: Array<{ url: string; mimeType: string; ext: string; bitrate: number; isM4a: boolean }> = [];
+
+  for (const rawEntry of adaptive) {
+    if (!rawEntry || typeof rawEntry !== 'object') continue;
+    const entry = rawEntry as Record<string, unknown>;
+    if (entry.drm === true || entry.has_drm === true) continue;
+    const type = typeof entry.type === 'string' ? entry.type.toLowerCase() : '';
+    const container = typeof entry.container === 'string' ? entry.container.toLowerCase() : '';
+    const isM4a = type.includes('audio/mp4') || container === 'm4a';
+    const isWebm = type.includes('audio/webm') || container === 'webm';
+    if (!isM4a && !isWebm) continue;
+
+    const rawUrl = typeof entry.url === 'string' ? entry.url.trim() : '';
+    if (!rawUrl) continue;
+    let resolvedUrl = rawUrl;
+    if (rawUrl.startsWith('/') && trustedOrigin) {
+      try {
+        resolvedUrl = new URL(rawUrl, trustedOrigin).toString();
+      } catch {
+        continue;
+      }
+    }
+    if (!isSyntacticallyAllowedFormatUrl(resolvedUrl, trustedOrigin ?? undefined)) continue;
+
+    const rawBitrate =
+      typeof entry.bitrate === 'string' || typeof entry.bitrate === 'number'
+        ? Number.parseFloat(String(entry.bitrate))
+        : 0;
+    audioPool.push({
+      url: resolvedUrl,
+      mimeType: isM4a ? 'audio/mp4' : 'audio/webm',
+      ext: isM4a ? 'm4a' : 'webm',
+      bitrate: Number.isFinite(rawBitrate) && rawBitrate > 0 ? rawBitrate : 0,
+      isM4a,
+    });
+  }
+
+  if (audioPool.length === 0) return undefined;
+  audioPool.sort((a, b) => {
+    if (a.isM4a !== b.isM4a) return a.isM4a ? -1 : 1;
+    // Prefer standard ~128kbps range (itag 140) over ultra-low streams
+    return b.bitrate - a.bitrate;
+  });
+  const best = audioPool[0];
+  return { url: best.url, mimeType: best.mimeType, ext: best.ext };
+}
+
+function mergeInvidiousAdaptiveCandidates(
+  progressive: YouTubeStreamCandidate[],
+  rawJson: Record<string, unknown>,
+  instanceOrigin: string | undefined,
+  audioCandidate: { url: string; mimeType: string; ext: string } | undefined
+): YouTubeStreamCandidate[] {
+  if (!audioCandidate) return progressive;
+  const adaptive = Array.isArray(rawJson.adaptiveFormats) ? rawJson.adaptiveFormats : [];
+  const trustedOrigin = normalizeTrustedInstanceOrigin(instanceOrigin);
+
+  const pool: Array<{ url: string; height: number; bitrate: number; isAvc: boolean }> = [];
+  for (const rawEntry of adaptive) {
+    if (!rawEntry || typeof rawEntry !== 'object') continue;
+    const entry = rawEntry as Record<string, unknown>;
+    if (entry.drm === true || entry.has_drm === true) continue;
+    const type = typeof entry.type === 'string' ? entry.type.toLowerCase() : '';
+    const container = typeof entry.container === 'string' ? entry.container.toLowerCase() : '';
+    if (!type.includes('video/mp4') && container !== 'mp4') continue;
+    // Prefer broadly supported H.264 (avc1) over AV1 (av01) for smooth HTML5 playback.
+    const isAvc = type.includes('avc1');
+    const isAv1 = type.includes('av01');
+    if (isAv1 && !isAvc) continue;
+
+    const rawUrl = typeof entry.url === 'string' ? entry.url.trim() : '';
+    if (!rawUrl) continue;
+    let resolvedUrl = rawUrl;
+    if (rawUrl.startsWith('/') && trustedOrigin) {
+      try {
+        resolvedUrl = new URL(rawUrl, trustedOrigin).toString();
+      } catch {
+        continue;
+      }
+    }
+    if (!isSyntacticallyAllowedFormatUrl(resolvedUrl, trustedOrigin ?? undefined)) continue;
+
+    const height = parseInvidiousHeight(entry);
+    if (!height || height < 144 || height > 1080) continue;
+
+    const rawBitrate =
+      typeof entry.bitrate === 'string' || typeof entry.bitrate === 'number'
+        ? Number.parseFloat(String(entry.bitrate))
+        : 0;
+    pool.push({
+      url: resolvedUrl,
+      height,
+      bitrate: Number.isFinite(rawBitrate) && rawBitrate > 0 ? rawBitrate : 0,
+      isAvc,
+    });
+  }
+
+  if (pool.length === 0) return progressive;
+
+  const existingQualities = new Set(progressive.map((c) => c.quality));
+  const out = [...progressive];
+  const specs: Array<{ quality: YouTubeStreamQuality; minH: number; maxH: number }> = [
+    { quality: '1080p', minH: 900, maxH: 1080 },
+    { quality: '720p', minH: 600, maxH: 899 },
+    { quality: '480p', minH: 400, maxH: 599 },
+    { quality: '360p', minH: 300, maxH: 399 },
+    { quality: '240p', minH: 200, maxH: 299 },
+    { quality: '144p', minH: 120, maxH: 199 },
+  ];
+
+  pool.sort((a, b) => {
+    if (a.isAvc !== b.isAvc) return a.isAvc ? -1 : 1;
+    if (a.height !== b.height) return b.height - a.height;
+    return b.bitrate - a.bitrate;
+  });
+
+  for (const spec of specs) {
+    if (existingQualities.has(spec.quality)) continue;
+    const match = pool.find((p) => p.height >= spec.minH && p.height <= spec.maxH);
+    if (match) {
+      existingQualities.add(spec.quality);
+      out.push({
+        quality: spec.quality,
+        label: spec.quality,
+        url: match.url,
+        mimeType: 'video/mp4',
+        height: match.height,
+        ext: 'mp4',
+        requiresAudio: true,
+      });
+    }
+  }
+
+  const order: Record<string, number> = {
+    '1080p': 1080,
+    '720p': 720,
+    best: 700,
+    '480p': 480,
+    '360p': 360,
+    '240p': 240,
+    '144p': 144,
+  };
+  out.sort((a, b) => (order[b.quality] ?? b.height ?? 0) - (order[a.quality] ?? a.height ?? 0));
   return out;
 }
 
@@ -1083,7 +1257,14 @@ async function fetchSingleInvidiousInstance(
       return { resolved: null, error: `${origin} returned invalid JSON` };
     }
     const rawJson = parsed as Record<string, unknown>;
-    const candidates = extractInvidiousCandidates(rawJson, origin);
+    const progressive = extractInvidiousCandidates(rawJson, origin);
+    const audioCandidate = extractInvidiousAudioCandidate(rawJson, origin);
+    const candidates = mergeInvidiousAdaptiveCandidates(
+      progressive,
+      rawJson,
+      origin,
+      audioCandidate
+    );
     const metadata = sanitizeInvidiousMetadata(rawJson, videoId);
     const resolved: ResolvedInvidiousMedia = {
       videoId,
@@ -1093,11 +1274,12 @@ async function fetchSingleInvidiousInstance(
       instanceOrigin: origin,
       defaultQuality: pickDefaultQuality(candidates),
       candidates,
+      audioCandidate,
       metadata,
     };
     return {
       resolved,
-      error: candidates.length === 0 ? `${origin} returned no progressive formatStreams` : undefined,
+      error: candidates.length === 0 ? `${origin} returned no playable formats` : undefined,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -1200,6 +1382,137 @@ async function defaultInvidiousVideoFetcher(
     return sawEmptyFormats;
   }
   throw new Error(allErrors.join('; ') || 'No Invidious instances responded.');
+}
+
+async function fetchSingleInvidiousTrending(
+  origin: string,
+  region: string,
+  typeParam: string | null,
+  timeoutMs: number,
+  signal: AbortSignal
+): Promise<SyrtisVideo[] | null> {
+  const params = new URLSearchParams({ region });
+  if (typeParam) params.set('type', typeParam);
+  const apiUrl = `${origin}/api/v1/trending?${params.toString()}`;
+  try {
+    const response = await fetchWithSsrfGuard(apiUrl, {
+      timeoutMs,
+      maxBytes: MAX_INVIDIOUS_RESPONSE_BYTES,
+      maxRedirects: 2,
+      allowedPorts: new Set([443]),
+      signal,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0',
+      },
+    });
+    if (response.statusCode < 200 || response.statusCode >= 300) return null;
+    const parsed = JSON.parse(response.body.toString('utf8')) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+
+    const items: SyrtisVideo[] = [];
+    const seen = new Set<string>();
+    for (const raw of parsed) {
+      if (!raw || typeof raw !== 'object') continue;
+      const entry = raw as Record<string, unknown>;
+      const videoId = typeof entry.videoId === 'string' ? entry.videoId.trim() : '';
+      if (!isValidYouTubeVideoId(videoId) || seen.has(videoId)) continue;
+      seen.add(videoId);
+
+      const title = cleanText(entry.title, 200);
+      if (!title) continue;
+      const channelName = cleanText(entry.author, 120) || null;
+      const channelId =
+        typeof entry.authorId === 'string' && isValidYouTubeChannelId(entry.authorId)
+          ? entry.authorId
+          : null;
+      const duration =
+        typeof entry.lengthSeconds === 'number' &&
+        Number.isFinite(entry.lengthSeconds) &&
+        entry.lengthSeconds > 0
+          ? Math.round(entry.lengthSeconds)
+          : null;
+      const viewCount = parseOptionalCount(entry.viewCount);
+      const publishedAt =
+        cleanText(entry.publishedText, 60) ||
+        (typeof entry.published === 'number' &&
+        Number.isFinite(entry.published) &&
+        entry.published > 0
+          ? new Date(entry.published * 1000).toISOString().slice(0, 10)
+          : null);
+      const isLive = entry.liveNow === true;
+
+      items.push({
+        videoId,
+        title,
+        description: cleanText(entry.description, 300) || null,
+        thumbnail: buildYouTubeThumbnailUrl(videoId),
+        channelId,
+        channelName,
+        channelThumbnail: null,
+        viewCount,
+        viewCountText: null,
+        publishedAt,
+        duration,
+        durationText: null,
+        isShort: Boolean(!isLive && duration !== null && duration > 0 && duration <= 60),
+        isLive,
+        source: 'youtubejs',
+      });
+    }
+    return items.length > 0 ? items : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchInvidiousTrending(
+  appConfig: AppConfig,
+  region: string,
+  category: string
+): Promise<{ fetchedAt: string; items: SyrtisVideo[] } | null> {
+  const typeParam = category === 'gaming' ? 'Gaming' : null;
+  const cacheKey = `${region}:${typeParam ?? 'default'}`;
+  const cached = getCached(invidiousTrendingCache, cacheKey);
+  if (cached) return cached;
+
+  const instances = await buildInvidiousInstanceList(appConfig, false);
+  if (instances.length === 0) return null;
+
+  const controller = new AbortController();
+  const timeoutMs = Math.min(appConfig.invidiousTimeoutMs, 8_000);
+  const items = await new Promise<SyrtisVideo[] | null>((resolve) => {
+    let pending = instances.length;
+    let settled = false;
+    for (const origin of instances) {
+      void fetchSingleInvidiousTrending(
+        origin,
+        region,
+        typeParam,
+        timeoutMs,
+        controller.signal
+      ).then((result) => {
+        if (settled) return;
+        if (result && result.length > 0) {
+          settled = true;
+          controller.abort();
+          resolve(result);
+          return;
+        }
+        pending -= 1;
+        if (pending === 0) {
+          settled = true;
+          resolve(null);
+        }
+      });
+    }
+  });
+  if (!controller.signal.aborted) controller.abort();
+  if (!items || items.length === 0) return null;
+
+  const payload = { fetchedAt: new Date().toISOString(), items };
+  setCached(invidiousTrendingCache, cacheKey, payload, INVIDIOUS_TRENDING_CACHE_TTL_MS);
+  return payload;
 }
 
 interface ClassifiedYtdlpError {
@@ -1424,11 +1737,48 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
 
   router.get('/trending', requireSameOrigin, async (req, res) => {
     const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
-    const category = typeof req.query.category === 'string' ? req.query.category : 'all';
+    const category =
+      typeof req.query.category === 'string' && req.query.category.trim()
+        ? req.query.category.trim().toLowerCase().slice(0, 40)
+        : 'all';
     const rawPage = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
     const rawLimit = typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) : 24;
     const page = Number.isInteger(rawPage) ? Math.min(20, Math.max(1, rawPage)) : 1;
     const limit = Number.isInteger(rawLimit) ? Math.min(40, Math.max(1, rawLimit)) : 24;
+
+    // Prefer Invidious regional trending for accurate JP/country results (FEhype_leaderboard follows server IP).
+    if (!deps.disableInvidious && category !== 'live' && category !== 'news') {
+      try {
+        const trendData = await fetchInvidiousTrending(appConfig, region, category);
+        if (trendData && trendData.items.length > 0) {
+          const start = (page - 1) * limit;
+          const pagedItems = trendData.items.slice(start, start + limit);
+          const categories = [
+            { id: 'all', label: region === 'JP' ? 'すべて' : 'All', count: trendData.items.length },
+            { id: 'gaming', label: region === 'JP' ? 'ゲーム' : 'Gaming', count: 0 },
+            { id: 'live', label: region === 'JP' ? 'ライブ' : 'Live', count: 0 },
+            { id: 'news', label: region === 'JP' ? 'ニュース' : 'News', count: 0 },
+          ];
+          res.json({
+            ok: true,
+            source: 'invidious_trending',
+            upstreamSource: 'invidious_trending',
+            region,
+            category,
+            categories,
+            page,
+            limit,
+            total: trendData.items.length,
+            hasMore: start + limit < trendData.items.length,
+            fetchedAt: trendData.fetchedAt,
+            items: pagedItems,
+          });
+          return;
+        }
+      } catch {
+        logger.warn('youtube.trending_invidious_failed', { region, category });
+      }
+    }
 
     if (!ytJs) {
       res.status(503).json({
@@ -1442,7 +1792,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
         total: 0,
         hasMore: false,
         items: [],
-        error: 'YouTube.js service is disabled.',
+        error: 'Trending service is unavailable.',
       });
       return;
     }
@@ -1811,11 +2161,12 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
     }
 
     // 0. Prefer YouTube.js (no API key needed; also warms related videos cache)
+    let partialDetail: YouTubeVideoDetail | null = null;
     if (ytJs) {
       try {
         const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
         const { video } = await ytJs.getVideoInfoAndRelated(rawId, region);
-        const detail = {
+        const detail: YouTubeVideoDetail = {
           ...syrtisVideoToSummary(video),
           channelId: video.channelId,
           channelThumbnail: video.channelThumbnail,
@@ -1823,21 +2174,46 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
           isLive: video.isLive,
           metadataSource: 'youtubejs' as const,
         };
-        setCached(videoCache, rawId, detail, VIDEO_CACHE_TTL_MS);
-        res.json({ ok: true, video: detail });
-        return;
+        const hasPlaceholderTitle = !detail.title || detail.title === `YouTube Video (${rawId})`;
+        const hasPlaceholderChannel = !detail.channelTitle || detail.channelTitle === 'YouTube';
+        if (!hasPlaceholderTitle && !hasPlaceholderChannel) {
+          setCached(videoCache, rawId, detail, VIDEO_CACHE_TTL_MS);
+          res.json({ ok: true, video: detail });
+          return;
+        }
+        partialDetail = detail;
       } catch {
         logger.warn('youtube.video_youtubejs_failed', { videoId: rawId });
       }
     }
 
-    // 1. Optional Invidious metadata lookup (never exposes raw stream URLs)
+    // 1. Optional Invidious metadata lookup/enrichment (never exposes raw stream URLs)
     if (!deps.disableInvidious) {
       try {
         const media = await resolveMediaWithCache(rawId);
         if (media?.metadata) {
-          setCached(videoCache, rawId, media.metadata, VIDEO_CACHE_TTL_MS);
-          res.json({ ok: true, video: media.metadata });
+          const merged: YouTubeVideoDetail = partialDetail
+            ? {
+                ...partialDetail,
+                title:
+                  partialDetail.title && partialDetail.title !== `YouTube Video (${rawId})`
+                    ? partialDetail.title
+                    : media.metadata.title,
+                channelTitle:
+                  partialDetail.channelTitle && partialDetail.channelTitle !== 'YouTube'
+                    ? partialDetail.channelTitle
+                    : media.metadata.channelTitle,
+                channelId: partialDetail.channelId || media.metadata.channelId || null,
+                durationSeconds:
+                  partialDetail.durationSeconds ?? media.metadata.durationSeconds ?? null,
+                viewCount: partialDetail.viewCount ?? media.metadata.viewCount ?? null,
+                description: partialDetail.description || media.metadata.description || '',
+                publishedAt: partialDetail.publishedAt || media.metadata.publishedAt || null,
+                metadataSource: 'invidious',
+              }
+            : media.metadata;
+          setCached(videoCache, rawId, merged, VIDEO_CACHE_TTL_MS);
+          res.json({ ok: true, video: merged });
           return;
         }
       } catch (err) {
@@ -1846,6 +2222,12 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
           reason: err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200),
         });
       }
+    }
+
+    if (partialDetail) {
+      setCached(videoCache, rawId, partialDetail, VIDEO_CACHE_TTL_MS);
+      res.json({ ok: true, video: partialDetail });
+      return;
     }
 
     // 2. Minimal local fallback metadata (no official YouTube Data API v3 or oEmbed calls)
@@ -1963,6 +2345,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
           mimeType: c.mimeType,
           height: c.height,
           ext: c.ext,
+          ...(c.requiresAudio ? { requiresAudio: true } : {}),
         })),
       });
     } catch (err) {
@@ -2052,10 +2435,24 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       return;
     }
 
-    const selected =
-      media.candidates.find((c) => c.quality === quality) ??
-      media.candidates.find((c) => c.quality === DEFAULT_STREAM_QUALITY) ??
-      media.candidates[0];
+    let selectedUrl: string | undefined;
+    if (quality === 'audio') {
+      selectedUrl = media.audioCandidate?.url;
+      if (!selectedUrl) {
+        res.status(404).json({
+          ok: false,
+          code: 'NO_COMPATIBLE_FORMAT',
+          error: 'No separate audio stream is available for this video.',
+        });
+        return;
+      }
+    } else {
+      const selected =
+        media.candidates.find((c) => c.quality === quality) ??
+        media.candidates.find((c) => c.quality === DEFAULT_STREAM_QUALITY) ??
+        media.candidates[0];
+      selectedUrl = selected.url;
+    }
 
     const abortController = new AbortController();
     let clientClosed = false;
@@ -2070,7 +2467,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
     res.once('close', onClientClose);
 
     try {
-      const upstream = await streamFetcher(selected.url, {
+      const upstream = await streamFetcher(selectedUrl, {
         rangeHeader: rawRange,
         signal: abortController.signal,
         lookupFn: deps.dnsLookupFn,
