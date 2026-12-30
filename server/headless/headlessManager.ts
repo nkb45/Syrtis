@@ -6,8 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { getPlatformKey, loadObscura } from 'obscura-node';
-import type { Browser, BrowserContext, CDPSession, Page, Route } from 'playwright';
-import { chromium } from 'playwright';
+import type { Browser, BrowserContext, BrowserType, CDPSession, Page, Route } from 'playwright';
 import { config } from '../config.ts';
 import { logger } from '../utils/logger.ts';
 import {
@@ -47,6 +46,19 @@ import type {
 } from './headlessTypes.ts';
 
 const require = createRequire(import.meta.url);
+
+let cachedChromiumPromise: Promise<BrowserType> | null = null;
+function loadChromium(): Promise<BrowserType> {
+  if (!cachedChromiumPromise) {
+    cachedChromiumPromise = import('playwright')
+      .then((mod) => mod.chromium)
+      .catch((err) => {
+        cachedChromiumPromise = null;
+        throw err;
+      });
+  }
+  return cachedChromiumPromise;
+}
 
 const DEFAULT_VIEWPORT = { width: 1280, height: 760 };
 const MIN_VIEWPORT = { width: 360, height: 320 };
@@ -368,26 +380,12 @@ function resolveEngineExecutable(engine: HeadlessEngineId): string | null {
     return overridePath;
   }
 
-  let defaultPath: string | null = null;
-  try {
-    defaultPath = chromium.executablePath() || null;
-  } catch {
-    defaultPath = null;
-  }
-  if (defaultPath && isExecutableFile(defaultPath)) {
-    return defaultPath;
-  }
-
   const cacheDirs: string[] = [];
   const envBrowsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH?.trim();
   if (envBrowsersPath && envBrowsersPath !== '0') {
     cacheDirs.push(envBrowsersPath);
   } else if (envBrowsersPath === '0') {
     cacheDirs.push(path.join(process.cwd(), 'node_modules', 'playwright-core', '.local-browsers'));
-  }
-  if (defaultPath) {
-    // e.g. /ms-playwright/chromium-1260/chrome-linux64/chrome -> /ms-playwright
-    cacheDirs.push(path.dirname(path.dirname(path.dirname(defaultPath))));
   }
   cacheDirs.push(
     '/ms-playwright',
@@ -741,6 +739,7 @@ class HeadlessBrowserManager {
         throw new HeadlessError('LAUNCH_CANCELLED', 'Browser launch was cancelled.', 409);
       }
       try {
+        const chromium = await loadChromium();
         const instance = await chromium.connectOverCDP(obs.endpoint, { timeout: 15_000 });
         return { browser: instance, proc: obs };
       } catch (err) {
@@ -757,6 +756,7 @@ class HeadlessBrowserManager {
         throw new HeadlessError('LAUNCH_CANCELLED', 'Browser launch was cancelled.', 409);
       }
       try {
+        const chromium = await loadChromium();
         const instance = await chromium.connectOverCDP(proc.endpoint, { timeout: 15_000 });
         return { browser: instance, proc };
       } catch (err) {
@@ -807,6 +807,7 @@ class HeadlessBrowserManager {
       args.push('--no-sandbox', '--disable-setuid-sandbox');
     }
 
+    const chromium = await loadChromium();
     const instance = await chromium.launch({
       executablePath: execPath,
       headless: true,

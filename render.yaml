@@ -47,8 +47,9 @@ services:
         value: "1800000"
       - key: HEADLESS_NAV_TIMEOUT_MS
         value: "25000"
+      # Matches Render Free tier (512 MB RAM) to prevent OOM 502 crashes. Raise to 1400–2800 on paid 2–4 GB plans.
       - key: HEADLESS_MEMORY_LIMIT_MB
-        value: "1400"
+        value: "420"
       - key: HEADLESS_BLOCK_HEAVY_MEDIA
         value: "true"
       - key: HEADLESS_SCREENCAST_QUALITY

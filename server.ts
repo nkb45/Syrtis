@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
-import { createServer as createViteServer } from 'vite';
 import { config } from './server/config.ts';
 import { BookmarksRepository } from './server/db/bookmarksRepo.ts';
 import { getDatabase } from './server/db/database.ts';
@@ -118,6 +117,7 @@ export async function createHorizonServer(deps: HorizonServerDeps = {}) {
   app.use('/', createProxyRouter(historyRepo));
 
   if (!config.isProduction) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -152,6 +152,9 @@ if (isMainModule) {
   })
     .then((app) => {
       const server = http.createServer(app);
+      // Keep-alive slightly above common reverse-proxy idle timeouts (e.g. Render 60s) to avoid 502s.
+      server.keepAliveTimeout = 65_000;
+      server.headersTimeout = 66_000;
       attachWebSocketProxy(server);
       attachHeadlessWebSocket(server);
       attachWispGateway(server, {
