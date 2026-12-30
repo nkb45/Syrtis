@@ -1618,7 +1618,7 @@ export function YouTubeViewport({
     <div
       className={`h-full w-full flex-1 flex-col overflow-hidden ${
         isYtTheme ? 'bg-[#0f0f0f] text-[#f1f1f1]' : 'bg-transparent text-white'
-      } ${isActive ? 'flex' : 'hidden'} ${useChromeTopInset ? 'pt-[72px]' : ''}`}
+      } ${isActive ? 'flex' : 'hidden'} ${useChromeTopInset ? 'pt-[var(--chrome-top-height,72px)]' : ''}`}
     >
       {/* Header: Authentic YouTube masthead or frosted Syrtis header */}
       <div

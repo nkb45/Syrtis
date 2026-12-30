@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddressToolbar } from './components/AddressToolbar';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProxyViewport } from './components/ProxyViewport';
 import { SideDrawer } from './components/SideDrawer';
 import { TabStrip, type TabPreviewMeta } from './components/TabStrip';
@@ -17,6 +18,7 @@ import {
   PanicTapTracker,
 } from './core/panicKey';
 import { useUiLang } from './core/uiLang';
+import { useWindowControlsOverlay } from './core/useWindowControlsOverlay';
 import { useHorizonBrowser } from './core/browserEngine';
 import {
   clearBrowserSessionCookies,
@@ -91,6 +93,7 @@ import {
 export default function App() {
   const [uiLang] = useUiLang();
   const isJa = uiLang === 'ja';
+  useWindowControlsOverlay();
   const interceptYouTubeRef = useRef<
     (
       tabId: string,
@@ -1962,7 +1965,7 @@ export default function App() {
 
         <div
           className={`relative flex h-full flex-1 flex-col overflow-hidden ${
-            isSolidChrome ? 'pt-[72px]' : ''
+            isSolidChrome ? 'pt-[var(--chrome-top-height,72px)]' : ''
           }`}
         >
           <ProxyViewport
@@ -2054,6 +2057,7 @@ export default function App() {
         className="hidden"
         aria-hidden="true"
       />
+      <OfflineIndicator />
     </div>
   );
 }

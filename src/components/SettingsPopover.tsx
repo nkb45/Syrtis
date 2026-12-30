@@ -18,8 +18,10 @@ import {
   type HeadlessStatusSnapshot,
 } from '../core/headlessClient';
 import { useUiLang } from '../core/uiLang';
+import { usePWAInstall } from '../core/usePWAInstall';
 import type { VBrowserPlusConfig } from '../core/vbrowserPlusClient';
 import type { HomeWallpaper } from '../core/wallpapers';
+import { PWAInstallButton } from './PWAInstallButton';
 import type { AppMode } from './TabStrip';
 
 const MODE_OPTIONS: Array<{ id: AppMode; label: string; dotClass: string }> = [
@@ -82,6 +84,8 @@ export function SettingsPopover({
 }: SettingsPopoverProps) {
   const [lang, setLang] = useUiLang();
   const isJa = lang === 'ja';
+  const { isInstallable, isInstalled, isIOS } = usePWAInstall();
+  const showInstallRow = !isInstalled && (isInstallable || isIOS);
   const [open, setOpen] = useState(false);
   const [rendered, setRendered] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -242,7 +246,7 @@ export function SettingsPopover({
             ref={menuRef}
             role="menu"
             aria-label={isJa ? '設定' : 'Settings'}
-            className={`fixed top-[78px] right-2.5 z-50 max-h-[calc(100vh-90px)] w-[272px] overflow-y-auto rounded-xl border border-white/[0.16] bg-neutral-950/90 p-3 shadow-[0_18px_48px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl backdrop-saturate-150 ${
+            className={`fixed top-[calc(var(--chrome-top-height,72px)+6px)] right-2.5 z-50 max-h-[calc(100vh-var(--chrome-top-height,72px)-18px)] w-[272px] overflow-y-auto rounded-xl border border-white/[0.16] bg-neutral-950/90 p-3 shadow-[0_18px_48px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl backdrop-saturate-150 ${
               closing ? 'settings-panel-exit pointer-events-none' : 'settings-panel-enter'
             }`}
           >
@@ -756,6 +760,12 @@ export function SettingsPopover({
                     {translucentChrome ? 'ON' : 'OFF'}
                   </span>
                 </button>
+              </div>
+            )}
+
+            {showInstallRow && (
+              <div className="mt-3.5 border-t border-white/[0.10] pt-3">
+                <PWAInstallButton variant="menu" />
               </div>
             )}
 

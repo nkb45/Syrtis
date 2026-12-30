@@ -269,7 +269,7 @@ export function ProxyViewport({
       )}
 
       {!activeTab.proxySrc ? (
-        <div className="flex flex-1 flex-col items-start justify-center px-6 pt-[72px] pb-20 sm:px-14 md:px-20">
+        <div className="flex flex-1 flex-col items-start justify-center px-6 pt-[var(--chrome-top-height,72px)] pb-20 sm:px-14 md:px-20">
           <div className="relative flex w-full max-w-[468px] flex-col items-start">
             <h1 className="sr-only">Syrtis</h1>
             <div className="w-[228px] sm:w-[292px]" aria-hidden="true">

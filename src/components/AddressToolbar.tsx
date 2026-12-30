@@ -17,6 +17,7 @@ import type { ProxyMode, SessionState } from '../core/types';
 import { useUiLang } from '../core/uiLang';
 import type { VBrowserPlusConfig } from '../core/vbrowserPlusClient';
 import type { HomeWallpaper } from '../core/wallpapers';
+import { PWAInstallButton } from './PWAInstallButton';
 import { SettingsPopover } from './SettingsPopover';
 
 interface AddressToolbarProps {
@@ -272,6 +273,8 @@ export function AddressToolbar({
           <List className="h-3.5 w-3.5" />
         </button>
       )}
+
+      <PWAInstallButton variant="toolbar" />
 
       <SettingsPopover
         mode={mode}

@@ -198,7 +198,7 @@ export function TabStrip({
 
   return (
     <div
-      className={`flex h-8 shrink-0 items-end gap-1.5 border-b px-2 transition-colors duration-300 ${
+      className={`wco-tabstrip app-titlebar-drag flex shrink-0 items-end gap-1.5 border-b transition-colors duration-300 ${
         isHome
           ? 'border-white/[0.08] bg-neutral-950/22 backdrop-blur-md backdrop-saturate-125'
           : isSolidChrome
@@ -230,7 +230,7 @@ export function TabStrip({
               key={tab.id}
               onMouseEnter={(e) => scheduleHover(tab.id, e.currentTarget)}
               onMouseLeave={clearHover}
-              className={`group relative flex w-[212px] shrink-0 items-center px-2.5 text-[11.5px] transition-colors ${
+              className={`app-titlebar-no-drag group relative flex w-[212px] shrink-0 items-center px-2.5 text-[11.5px] transition-colors ${
                 isActive
                   ? isHome
                     ? 'h-[27px] rounded-t-md border border-b-0 border-white/[0.16] bg-neutral-950/38 font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
@@ -305,7 +305,7 @@ export function TabStrip({
           onClick={onCreateTab}
           aria-label={isJa ? '新しいタブ' : 'New tab'}
           title={isJa ? '新しいタブ (Ctrl+T)' : 'New tab (Ctrl+T)'}
-          className="mb-[3px] ml-0.5 flex h-[23px] w-[23px] shrink-0 cursor-pointer items-center justify-center rounded-md text-white/65 hover:bg-white/[0.12] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
+          className="app-titlebar-no-drag mb-[3px] ml-0.5 flex h-[23px] w-[23px] shrink-0 cursor-pointer items-center justify-center rounded-md text-white/65 hover:bg-white/[0.12] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>

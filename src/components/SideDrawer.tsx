@@ -131,7 +131,7 @@ export function SideDrawer({
     <aside
       aria-label="Bookmarks and history"
       className={`absolute ${
-        isSolidChrome ? 'top-0' : 'top-[72px]'
+        isSolidChrome ? 'top-0' : 'top-[var(--chrome-top-height,72px)]'
       } right-0 bottom-0 z-30 flex w-[min(85vw,276px)] flex-col border-l border-white/[0.14] bg-neutral-950/84 text-white shadow-[-14px_0_40px_rgba(0,0,0,0.48),inset_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl backdrop-saturate-150 md:w-[272px] ${
         closing ? 'drawer-panel-exit pointer-events-none' : 'drawer-panel-enter'
       }`}
