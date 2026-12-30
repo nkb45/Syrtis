@@ -8,7 +8,6 @@ import {
   clearYouTubeCaches,
   createYouTubeRouter,
   extractProgressiveCandidates,
-  parseIso8601Duration,
   sanitizeYtdlpMetadata,
   validateGooglevideoStreamUrl,
 } from '../routes/youtubeRoutes.ts';
@@ -31,13 +30,6 @@ async function withServer(
 }
 
 describe('youtubeRoutes API and metadata sanitization', () => {
-  it('parses ISO-8601 durations accurately', () => {
-    assert.equal(parseIso8601Duration('PT3M42S'), 222);
-    assert.equal(parseIso8601Duration('PT1H2M10S'), 3730);
-    assert.equal(parseIso8601Duration('PT45S'), 45);
-    assert.equal(parseIso8601Duration('INVALID'), null);
-  });
-
   it('strips stream URLs and format lists from yt-dlp metadata', () => {
     const cleaned = sanitizeYtdlpMetadata(
       {
@@ -67,31 +59,12 @@ describe('youtubeRoutes API and metadata sanitization', () => {
     assert.equal('http_headers' in cleaned, false);
   });
 
-  it('handles unconfigured search, rejects cross-origin & invalid IDs, and never leaks API key', async () => {
+  it('uses local fallback without calling official YouTube APIs or oEmbed, and rejects cross-origin & invalid IDs', async () => {
     clearYouTubeCaches();
-    const appConfig = { ...loadConfig(), youtubeApiKey: undefined, ytdlpBinaryPath: '/nonexistent/yt-dlp' };
+    const appConfig = { ...loadConfig(), ytdlpBinaryPath: '/nonexistent/yt-dlp' };
     const router = createYouTubeRouter({
       appConfig,
       disableYoutubeJs: true,
-      fetcher: async (url) => {
-        if (url.includes('youtube.com/oembed')) {
-          return {
-            statusCode: 200,
-            statusText: 'OK',
-            headers: { 'content-type': 'application/json' },
-            contentType: 'application/json',
-            finalUrl: url,
-            body: Buffer.from(
-              JSON.stringify({
-                title: 'Mocked oEmbed Title',
-                author_name: 'Mock Author',
-                thumbnail_url: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
-              })
-            ),
-          };
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      },
     });
 
     await withServer(router, async (baseUrl) => {
@@ -123,100 +96,14 @@ describe('youtubeRoutes API and metadata sanitization', () => {
         video: { title: string; channelTitle: string; metadataSource: string };
       };
       assert.equal(videoJson.ok, true);
-      assert.equal(videoJson.video.title, 'Mocked oEmbed Title');
-      assert.equal(videoJson.video.channelTitle, 'Mock Author');
-      assert.equal(videoJson.video.metadataSource, 'oembed');
+      assert.equal(videoJson.video.title, 'YouTube Video (dQw4w9WgXcQ)');
+      assert.equal(videoJson.video.channelTitle, 'YouTube');
+      assert.equal(videoJson.video.metadataSource, 'fallback');
 
       const crossOriginRes = await fetch(`${baseUrl}/api/youtube/status`, {
         headers: { Origin: 'https://evil.example' },
       });
       assert.equal(crossOriginRes.status, 403);
-    });
-  });
-
-  it('uses YouTube Data API v3 on the server without leaking the API key', async () => {
-    clearYouTubeCaches();
-    const secretKey = 'SECRET_TEST_YT_KEY_DO_NOT_LEAK';
-    const appConfig = { ...loadConfig(), youtubeApiKey: secretKey };
-    const router = createYouTubeRouter({
-      appConfig,
-      disableYoutubeJs: true,
-      fetcher: async (url) => {
-        assert.ok(url.includes(`key=${secretKey}`), 'Server must attach API key to outbound Google API request');
-        if (url.includes('/youtube/v3/search')) {
-          return {
-            statusCode: 200,
-            statusText: 'OK',
-            headers: { 'content-type': 'application/json' },
-            contentType: 'application/json',
-            finalUrl: url,
-            body: Buffer.from(
-              JSON.stringify({
-                items: [
-                  {
-                    id: { videoId: 'dQw4w9WgXcQ' },
-                    snippet: {
-                      title: 'API Search Result',
-                      channelTitle: 'API Channel',
-                      thumbnails: { high: { url: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' } },
-                      publishedAt: '2025-01-01T00:00:00Z',
-                    },
-                  },
-                ],
-                nextPageToken: 'NEXT_PAGE_123',
-              })
-            ),
-          };
-        }
-        if (url.includes('/youtube/v3/videos')) {
-          return {
-            statusCode: 200,
-            statusText: 'OK',
-            headers: { 'content-type': 'application/json' },
-            contentType: 'application/json',
-            finalUrl: url,
-            body: Buffer.from(
-              JSON.stringify({
-                items: [
-                  {
-                    id: 'dQw4w9WgXcQ',
-                    snippet: {
-                      title: 'API Detailed Title',
-                      channelTitle: 'API Channel',
-                      description: 'Full description',
-                      thumbnails: { high: { url: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' } },
-                      publishedAt: '2025-01-01T00:00:00Z',
-                    },
-                    contentDetails: { duration: 'PT3M33S' },
-                    statistics: { viewCount: '9999' },
-                  },
-                ],
-              })
-            ),
-          };
-        }
-        throw new Error(`Unexpected URL: ${url}`);
-      },
-    });
-
-    await withServer(router, async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/api/youtube/search?q=synthwave`);
-      assert.equal(res.status, 200);
-      const text = await res.text();
-      assert.equal(text.includes(secretKey), false, 'API key must NEVER appear in response body');
-      const json = JSON.parse(text) as {
-        ok: boolean;
-        configured: boolean;
-        nextPageToken: string | null;
-        items: Array<{ videoId: string; title: string; durationSeconds: number; viewCount: number }>;
-      };
-      assert.equal(json.ok, true);
-      assert.equal(json.configured, true);
-      assert.equal(json.nextPageToken, 'NEXT_PAGE_123');
-      assert.equal(json.items[0].videoId, 'dQw4w9WgXcQ');
-      assert.equal(json.items[0].title, 'API Detailed Title');
-      assert.equal(json.items[0].durationSeconds, 213);
-      assert.equal(json.items[0].viewCount, 9999);
     });
   });
 

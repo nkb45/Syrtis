@@ -13,7 +13,7 @@ export interface SyrtisVideo {
   durationText?: string | null;
   isShort: boolean;
   isLive: boolean;
-  source: 'youtubejs' | 'hype_leaderboard' | 'news_feed' | 'live_feed' | 'data_api' | 'history';
+  source: 'youtubejs' | 'hype_leaderboard' | 'news_feed' | 'live_feed' | 'history';
 }
 
 export interface SyrtisChannel {
@@ -75,7 +75,7 @@ export interface YouTubeVideoSummary {
 }
 
 export interface YouTubeVideoDetail extends YouTubeVideoSummary {
-  metadataSource: 'youtubejs' | 'data_api' | 'ytdlp' | 'oembed' | 'fallback';
+  metadataSource: 'youtubejs' | 'ytdlp' | 'fallback';
 }
 
 export interface YouTubeStatusResponse {
@@ -111,7 +111,7 @@ export interface YouTubeTrendingResponse {
 export interface YouTubeSearchResponse {
   ok: boolean;
   configured: boolean;
-  source?: 'youtubejs' | 'data_api' | 'cache';
+  source?: 'youtubejs' | 'cache';
   stale?: boolean;
   query: string;
   page?: number;

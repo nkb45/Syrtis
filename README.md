@@ -64,7 +64,7 @@ Node.js（Express + WebSocket）と React（Vite）で構成された、単一�
 
 ### SyrTube（YouTube ビューアー）
 - アドレスバーや検索バーに YouTube の URL（`youtube.com` / `youtu.be` / `m.youtube.com` / `music.youtube.com`）または 11 文字の動画 ID を入力すると、自動で SyrTube の専用 UI で開きます。
-- 検索・トレンド・チャンネル・プレイリスト・関連動画の取得は `youtubei.js` を使ってサーバー側で処理するため、**`YOUTUBE_API_KEY` は不要**です。
+- 検索・トレンド・チャンネル・プレイリスト・関連動画の取得は `youtubei.js` を使ってサーバー側で処理しており、YouTube 公式 API（Data API v3 / oEmbed / IFrame API）は使用していません。
 - SyrTube 上部の検索バーには、キーワードだけでなく YouTube URL・11 文字の動画 ID・一般の `http://` / `https://` URL を直接入力して開けます。
 - 動画再生はサーバー側の **`yt-dlp` ストリーミング**のみを使用します（公式 iframe プレーヤーは削除済み）。
   - `yt-dlp` がサーバーの `PATH` にインストールされていれば自動検出されるため、環境変数 `YTDLP_BINARY_PATH` は必須ではありません。`PATH` 外に置いた場合のみ `YTDLP_BINARY_PATH` を指定してください。
@@ -234,7 +234,6 @@ Render 向けのより細かいパラメータ説明は [`DEPLOY_RENDER.md`](./D
 | `OBSCURA_STEALTH` | `true` | Obscura のステルス・トラッカー遮断設定 |
 | `LIGHTPANDA_BINARY_PATH` | （自動） | Lightpanda バイナリのパス |
 | `YTDLP_BINARY_PATH` | （`PATH` から自動検出） | `yt-dlp` が `PATH` 外にある場合のみ指定 |
-| `YOUTUBE_API_KEY` | （未設定） | 任意。未設定でも `youtubei.js` で検索・一覧は動作 |
 | `SEARXNG_BASE_URL` | （未設定） | 独自 SearXNG インスタンスの URL |
 | `SEARXNG_INSTANCES` | （既定一覧） | カンマ区切りの SearXNG インスタンス一覧 |
 

@@ -581,7 +581,6 @@ export function YouTubeViewport({
   const [region, setRegion] = useState<string>('JP');
 
   // Search state
-  const [searchSource, setSearchSource] = useState<'youtubejs' | 'data_api' | 'cache' | undefined>();
   const [searchVideos, setSearchVideos] = useState<SyrtisVideo[]>([]);
   const [searchChannels, setSearchChannels] = useState<SyrtisChannel[]>([]);
   const [searchPlaylists, setSearchPlaylists] = useState<SyrtisPlaylist[]>([]);
@@ -593,9 +592,6 @@ export function YouTubeViewport({
   const [searchPage, setSearchPage] = useState(1);
   const [searchHasMore, setSearchHasMore] = useState(false);
   const [searchEstimated, setSearchEstimated] = useState<number | null>(null);
-  const [nextPageToken, setNextPageToken] = useState<string | null>(null);
-  const [prevPageToken, setPrevPageToken] = useState<string | null>(null);
-  const [activePageToken, setActivePageToken] = useState<string>('');
   const [typeFilter, setTypeFilter] = useState<YouTubeSearchTypeFilter>('all');
   const [uploadDateFilter, setUploadDateFilter] = useState<YouTubeUploadDateFilter>('all');
   const [durationFilter, setDurationFilter] = useState<YouTubeDurationFilter>('all');
@@ -684,7 +680,6 @@ export function YouTubeViewport({
 
   useEffect(() => {
     setSearchDraft(parsed.query || '');
-    setActivePageToken('');
     setSearchPage(1);
     setDescExpanded(false);
     setSearchFocused(false);
@@ -697,7 +692,6 @@ export function YouTubeViewport({
   // Reset search pagination when filters change
   useEffect(() => {
     setSearchPage(1);
-    setActivePageToken('');
   }, [typeFilter, uploadDateFilter, durationFilter, sortFilter, region]);
 
   // Close search dropdown on outside click
@@ -819,14 +813,14 @@ export function YouTubeViewport({
     onTitleUpdateRef.current?.(isJa ? 'SyrTube 検索' : 'SyrTube Search');
   }, [isJa, parsed.query, parsed.view, reloadKey]);
 
-  // Load Search results (YouTube.js primary, Data API v3 fallback)
+  // Load Search results (unofficial YouTube.js / InnerTube)
   useEffect(() => {
     if (parsed.view !== 'search' || !parsed.query) {
       return;
     }
     const controller = new AbortController();
     let cancelled = false;
-    const isFirstPage = searchPage === 1 && !activePageToken;
+    const isFirstPage = searchPage === 1;
     if (isFirstPage) {
       setSearchLoading(true);
       onLoadingChangeRef.current?.(true);
@@ -842,18 +836,14 @@ export function YouTubeViewport({
       sort: sortFilter,
       page: searchPage,
       region,
-      pageToken: activePageToken || undefined,
       maxResults: 20,
       signal: controller.signal,
     })
       .then((res) => {
         if (cancelled) return;
         setSearchConfigured(res.configured);
-        setSearchSource(res.source);
         setSearchEstimated(res.estimatedResults ?? null);
         setSearchHasMore(Boolean(res.hasMore));
-        setNextPageToken(res.nextPageToken);
-        setPrevPageToken(res.prevPageToken);
         setSearchError(res.ok ? null : res.error || null);
 
         const nextVideos = res.videos ?? [];
@@ -861,7 +851,7 @@ export function YouTubeViewport({
         const nextPlaylists = res.playlists ?? [];
         const nextItems = res.items ?? [];
 
-        if (activePageToken || isFirstPage) {
+        if (isFirstPage) {
           setSearchVideos(nextVideos);
           setSearchChannels(nextChannels);
           setSearchPlaylists(nextPlaylists);
@@ -902,7 +892,6 @@ export function YouTubeViewport({
       controller.abort();
     };
   }, [
-    activePageToken,
     durationFilter,
     parsed.query,
     parsed.view,
@@ -1241,7 +1230,7 @@ export function YouTubeViewport({
         durationText: video.durationText ?? null,
         isShort: Boolean(video.isShort),
         isLive: Boolean(video.isLive),
-        source: 'data_api',
+        source: 'youtubejs',
       }}
       isJa={isJa}
       onNavigate={onNavigate}
@@ -2776,38 +2765,7 @@ export function YouTubeViewport({
                     </div>
                   )}
 
-                  {searchSource === 'data_api' && (prevPageToken || nextPageToken) && (
-                    <div className="flex items-center justify-center gap-3 pt-2">
-                      <button
-                        type="button"
-                        disabled={!prevPageToken}
-                        onClick={() => prevPageToken && setActivePageToken(prevPageToken)}
-                        className={
-                          isYtTheme
-                            ? 'inline-flex h-9 cursor-pointer items-center gap-1 rounded-full bg-[#272727] px-4 text-xs font-medium text-[#f1f1f1] hover:bg-[#3f3f3f] disabled:cursor-not-allowed disabled:opacity-40'
-                            : 'inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/[0.14] bg-black/35 px-4 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-40'
-                        }
-                      >
-                        <ChevronLeft className="h-4 w-4" />
-                        <span>{isJa ? '前へ' : 'Previous'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!nextPageToken}
-                        onClick={() => nextPageToken && setActivePageToken(nextPageToken)}
-                        className={
-                          isYtTheme
-                            ? 'inline-flex h-9 cursor-pointer items-center gap-1 rounded-full bg-[#272727] px-4 text-xs font-medium text-[#f1f1f1] hover:bg-[#3f3f3f] disabled:cursor-not-allowed disabled:opacity-40'
-                            : 'inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/[0.14] bg-black/35 px-4 text-xs font-medium text-white backdrop-blur-md hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-40'
-                        }
-                      >
-                        <span>{isJa ? '次へ' : 'Next'}</span>
-                        <ChevronRight className="h-4 w-4" />
-                      </button>
-                    </div>
-                  )}
-
-                  {searchSource !== 'data_api' && searchHasMore && (
+                  {searchHasMore && (
                     <div className="flex justify-center pt-2">
                       <button
                         type="button"

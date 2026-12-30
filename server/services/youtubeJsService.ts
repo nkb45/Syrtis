@@ -142,7 +142,7 @@ export interface SyrtisTrendingResponse {
 export interface SyrtisSearchResponse {
   ok: boolean;
   configured: boolean;
-  source: 'youtubejs' | 'data_api' | 'cache';
+  source: 'youtubejs' | 'cache';
   stale?: boolean;
   query: string;
   page: number;

@@ -58,7 +58,6 @@ export interface AppConfig {
   searxngBaseUrl: string | undefined;
   searxngInstances: string[];
   searxngTimeoutMs: number;
-  youtubeApiKey: string | undefined;
   ytdlpBinaryPath: string | undefined;
   youtubeJsTimeoutMs: number;
   youtubeJsDefaultRegion: string;
@@ -191,7 +190,6 @@ export function loadConfig(): AppConfig {
       .map((part) => parseOptionalOrigin(part))
       .filter((origin): origin is string => Boolean(origin)),
     searxngTimeoutMs: parsePositiveInt(process.env.SEARXNG_TIMEOUT_MS, 8_000),
-    youtubeApiKey: process.env.YOUTUBE_API_KEY?.trim() || undefined,
     ytdlpBinaryPath: process.env.YTDLP_BINARY_PATH?.trim() || undefined,
     youtubeJsTimeoutMs: parsePositiveInt(process.env.YOUTUBEJS_TIMEOUT_MS, 12_000),
     youtubeJsDefaultRegion: (process.env.YOUTUBEJS_DEFAULT_REGION || 'JP').trim().toUpperCase(),
