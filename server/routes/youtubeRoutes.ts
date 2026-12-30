@@ -40,7 +40,7 @@ const YTDLP_MEDIA_TIMEOUT_MS = 35_000;
 const STREAM_CONNECT_TIMEOUT_MS = 12_000;
 const MAX_STREAM_REDIRECTS = 3;
 const MAX_INVIDIOUS_RESPONSE_BYTES = 4 * 1024 * 1024;
-const MAX_INVIDIOUS_ATTEMPTS = 5;
+const MAX_INVIDIOUS_ATTEMPTS = 8;
 const INVIDIOUS_DIRECTORY_URL = 'https://api.invidious.io/instances.json?sort_by=type,users';
 const INVIDIOUS_DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const VIDEO_CACHE_TTL_MS = 300_000;
@@ -53,9 +53,11 @@ const ALLOWED_STREAM_QUALITIES = new Set<YouTubeStreamQuality>(['best', '720p', 
 const DEFAULT_STREAM_QUALITY: YouTubeStreamQuality = '360p';
 
 export const DEFAULT_INVIDIOUS_INSTANCES = [
-  'https://inv.nadeko.net',
-  'https://invidious.nerdvpn.de',
-  'https://yewtu.be',
+  'https://invi.susurrando.com',
+  'https://echostreamz.com',
+  'https://yt.omada.cafe',
+  'https://invidious.ducks.party',
+  'https://invidious.i234.cyou',
 ];
 
 const ALLOWED_THUMB_HOSTS = new Set([
@@ -838,7 +840,16 @@ export async function defaultStreamFetcher(
           headers,
           servername: validated.host,
           timeout: STREAM_CONNECT_TIMEOUT_MS,
-          lookup: (_hostname, _opts, cb) => {
+          lookup: (_hostname, opts, cb) => {
+            if (opts && opts.all) {
+              cb(null, [
+                {
+                  address: validated.pinnedAddress,
+                  family: validated.pinnedFamily,
+                },
+              ]);
+              return;
+            }
             cb(null, validated.pinnedAddress, validated.pinnedFamily);
           },
         },
@@ -1031,15 +1042,67 @@ async function buildInvidiousInstanceList(appConfig: AppConfig): Promise<string[
   }
   const hasExplicit = seen.size > 0;
   if (!hasExplicit) {
+    for (const fallback of DEFAULT_INVIDIOUS_INSTANCES) {
+      add(fallback);
+    }
     const discovered = await discoverInvidiousInstances(appConfig);
     for (const inst of discovered) {
       add(inst);
     }
-    for (const fallback of DEFAULT_INVIDIOUS_INSTANCES) {
-      add(fallback);
-    }
   }
   return Array.from(seen).slice(0, MAX_INVIDIOUS_ATTEMPTS);
+}
+
+async function fetchSingleInvidiousInstance(
+  origin: string,
+  videoId: string,
+  timeoutMs: number,
+  signal: AbortSignal
+): Promise<{ resolved: ResolvedInvidiousMedia | null; error?: string }> {
+  const apiUrl = `${origin}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`;
+  try {
+    const response = await fetchWithSsrfGuard(apiUrl, {
+      timeoutMs,
+      maxBytes: MAX_INVIDIOUS_RESPONSE_BYTES,
+      maxRedirects: 2,
+      allowedPorts: new Set([443]),
+      signal,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0',
+      },
+    });
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return { resolved: null, error: `${origin} returned HTTP ${response.statusCode}` };
+    }
+    const parsed = JSON.parse(response.body.toString('utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object') {
+      return { resolved: null, error: `${origin} returned invalid JSON` };
+    }
+    const rawJson = parsed as Record<string, unknown>;
+    const candidates = extractInvidiousCandidates(rawJson, origin);
+    const metadata = sanitizeInvidiousMetadata(rawJson, videoId);
+    const resolved: ResolvedInvidiousMedia = {
+      videoId,
+      title: metadata.title,
+      channelTitle: metadata.channelTitle,
+      durationSeconds: metadata.durationSeconds,
+      instanceOrigin: origin,
+      defaultQuality: pickDefaultQuality(candidates),
+      candidates,
+      metadata,
+    };
+    return {
+      resolved,
+      error: candidates.length === 0 ? `${origin} returned no progressive formatStreams` : undefined,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      resolved: null,
+      error: `${origin}: ${msg.replace(/https?:\/\/\S+/gi, '[url]').slice(0, 120)}`,
+    };
+  }
 }
 
 async function defaultInvidiousVideoFetcher(
@@ -1050,61 +1113,50 @@ async function defaultInvidiousVideoFetcher(
   const instances = await buildInvidiousInstanceList(appConfig);
   if (instances.length === 0) return null;
 
-  let lastReason = 'No Invidious instances responded.';
+  const perInstanceTimeoutMs = Math.min(appConfig.invidiousTimeoutMs, 6_000);
+  const controller = new AbortController();
   let sawEmptyFormats: ResolvedInvidiousMedia | null = null;
+  const errors: string[] = [];
 
-  for (const origin of instances) {
-    const apiUrl = `${origin}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`;
-    try {
-      const response = await fetchWithSsrfGuard(apiUrl, {
-        timeoutMs: appConfig.invidiousTimeoutMs,
-        maxBytes: MAX_INVIDIOUS_RESPONSE_BYTES,
-        maxRedirects: 2,
-        allowedPorts: new Set([443]),
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'Mozilla/5.0',
-        },
-      });
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        lastReason = `${origin} returned HTTP ${response.statusCode}`;
-        continue;
+  try {
+    return await new Promise<ResolvedInvidiousMedia>((resolve, reject) => {
+      let pending = instances.length;
+      let settled = false;
+
+      for (const origin of instances) {
+        void fetchSingleInvidiousInstance(origin, videoId, perInstanceTimeoutMs, controller.signal).then(
+          (result) => {
+            if (settled) return;
+            if (result.resolved && result.resolved.candidates.length > 0) {
+              settled = true;
+              controller.abort();
+              resolve(result.resolved);
+              return;
+            }
+            if (result.resolved && !sawEmptyFormats) {
+              sawEmptyFormats = result.resolved;
+            }
+            if (result.error) {
+              errors.push(result.error);
+            }
+            pending -= 1;
+            if (pending === 0) {
+              settled = true;
+              if (sawEmptyFormats) {
+                resolve(sawEmptyFormats);
+              } else {
+                reject(new Error(errors.join('; ') || 'No Invidious instances responded.'));
+              }
+            }
+          }
+        );
       }
-      const parsed = JSON.parse(response.body.toString('utf8')) as unknown;
-      if (!parsed || typeof parsed !== 'object') {
-        lastReason = `${origin} returned invalid JSON`;
-        continue;
-      }
-      const rawJson = parsed as Record<string, unknown>;
-      const candidates = extractInvidiousCandidates(rawJson, origin);
-      const metadata = sanitizeInvidiousMetadata(rawJson, videoId);
-      const resolved: ResolvedInvidiousMedia = {
-        videoId,
-        title: metadata.title,
-        channelTitle: metadata.channelTitle,
-        durationSeconds: metadata.durationSeconds,
-        instanceOrigin: origin,
-        defaultQuality: pickDefaultQuality(candidates),
-        candidates,
-        metadata,
-      };
-      if (candidates.length > 0) {
-        return resolved;
-      }
-      if (!sawEmptyFormats) {
-        sawEmptyFormats = resolved;
-      }
-      lastReason = `${origin} returned no progressive formatStreams`;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      lastReason = `${origin}: ${msg.replace(/https?:\/\/\S+/gi, '[url]').slice(0, 120)}`;
+    });
+  } finally {
+    if (!controller.signal.aborted) {
+      controller.abort();
     }
   }
-
-  if (sawEmptyFormats) {
-    return sawEmptyFormats;
-  }
-  throw new Error(lastReason);
 }
 
 interface ClassifiedYtdlpError {

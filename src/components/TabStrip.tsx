@@ -5,7 +5,7 @@ import type { HeadlessRenderMode } from '../core/headlessClient';
 import type { BrowserTab, ProxyMode } from '../core/types';
 import { useUiLang } from '../core/uiLang';
 import { isSearchUrl, parseSearchUrl } from '../core/urlUtils';
-import { isYouTubeUrl } from '../core/youtubeUtils';
+import { buildYouTubeThumbnailUrl, extractYouTubeVideoId, isYouTubeUrl } from '../core/youtubeUtils';
 
 export type AppMode = ProxyMode;
 
@@ -86,8 +86,17 @@ function extractHostname(rawUrl: string): string {
   try {
     return new URL(rawUrl).hostname.replace(/^www\./i, '');
   } catch {
-    return rawUrl.slice(0, 48);
+    return rawUrl;
   }
+}
+
+function getReadableUrl(rawUrl: string): string {
+  if (!rawUrl) return '';
+  if (isSearchUrl(rawUrl)) {
+    const parsed = parseSearchUrl(rawUrl);
+    return parsed ? parsed.query : '';
+  }
+  return rawUrl;
 }
 
 export function TabStrip({
@@ -141,7 +150,7 @@ export function TabStrip({
         window.clearTimeout(hoverTimerRef.current);
       }
       const rect = el.getBoundingClientRect();
-      const cardWidth = 236;
+      const cardWidth = Math.min(292, window.innerWidth - 16);
       const clampedLeft = Math.min(
         Math.max(8, rect.left),
         Math.max(8, window.innerWidth - cardWidth - 8)
@@ -173,6 +182,10 @@ export function TabStrip({
       }
     : getTabModeIndicator(hoveredMode, headlessRenderMode);
   const hoveredMeta = hoveredTab ? tabPreviews[hoveredTab.id] : undefined;
+  const hoveredYouTubeId =
+    hoveredTab && hoveredIsYouTube ? extractYouTubeVideoId(hoveredTab.currentUrl) : null;
+  const hoveredThumb =
+    hoveredMeta?.image || (hoveredYouTubeId ? buildYouTubeThumbnailUrl(hoveredYouTubeId) : null);
   const hoveredHost = hoveredTab
     ? hoveredIsHome
       ? isJa
@@ -180,6 +193,8 @@ export function TabStrip({
         : 'Syrtis Home'
       : extractHostname(hoveredTab.currentUrl)
     : '';
+  const hoveredReadableUrl =
+    hoveredTab && !hoveredIsHome ? getReadableUrl(hoveredTab.currentUrl) : '';
 
   return (
     <div
@@ -264,7 +279,7 @@ export function TabStrip({
                   onSelectTab(tab.id);
                 }}
                 className="flex-1 cursor-pointer truncate whitespace-nowrap text-left focus-visible:outline-none"
-                title={tab.title}
+                title={isActive ? tab.title : undefined}
               >
                 {tab.title}
               </button>
@@ -301,71 +316,68 @@ export function TabStrip({
           <div
             role="tooltip"
             style={{ left: `${hover.left}px`, top: `${hover.top}px` }}
-            className="dropdown-panel-enter pointer-events-none fixed z-50 w-[236px] overflow-hidden rounded-xl border border-white/[0.16] bg-neutral-950/88 text-white shadow-[0_18px_48px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl backdrop-saturate-150"
+            className="dropdown-panel-enter pointer-events-none fixed z-50 w-[292px] max-w-[calc(100vw-16px)] overflow-hidden rounded-xl border border-white/[0.16] bg-neutral-950/92 text-white shadow-[0_18px_48px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl backdrop-saturate-150"
           >
-            <div className="relative h-[108px] w-full overflow-hidden border-b border-white/[0.08] bg-neutral-900/90">
-              {hoveredIsHome && activeWallpaperThumb ? (
-                <>
-                  <img
-                    src={activeWallpaperThumb}
-                    alt=""
-                    className="h-full w-full object-cover opacity-85"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-neutral-950/75 via-transparent to-black/20" />
-                  <img
-                    src="/assets/syrtis-logo.png"
-                    alt=""
-                    className="absolute bottom-2.5 left-3 h-3.5 w-auto opacity-90 drop-shadow-[0_1px_6px_rgba(0,0,0,0.75)]"
-                  />
-                </>
-              ) : hoveredMeta?.image ? (
-                <>
-                  <img
-                    src={hoveredMeta.image}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover opacity-90"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-neutral-950/80 via-transparent to-transparent" />
-                </>
-              ) : (
-                <div className="flex h-full w-full flex-col justify-between bg-gradient-to-br from-white/[0.06] via-neutral-900/80 to-neutral-950 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-white/65">
-                      <span className={`h-1.5 w-1.5 rounded-full ${hoveredIndicator.dotClass}`} />
-                      <span>{hoveredIndicator.label}</span>
-                    </span>
-                    {hoveredIsYouTube ? (
-                      <Play className="h-3.5 w-3.5 fill-current text-white/45" aria-hidden="true" />
-                    ) : hoveredIsSearch ? (
-                      <Search className="h-3.5 w-3.5 text-white/45" aria-hidden="true" />
-                    ) : (
-                      <Globe className="h-3.5 w-3.5 text-white/45" aria-hidden="true" />
-                    )}
-                  </div>
-                  <div className="space-y-1.5">
-                    {hoveredMeta?.excerpt ? (
-                      <p className="line-clamp-2 text-[10.5px] leading-snug text-white/65">
-                        {hoveredMeta.excerpt}
-                      </p>
-                    ) : (
-                      <>
-                        <div className="h-2 w-4/5 rounded-full bg-white/[0.12]" />
-                        <div className="h-2 w-3/5 rounded-full bg-white/[0.07]" />
-                      </>
-                    )}
-                  </div>
+            {hoveredIsHome && activeWallpaperThumb ? (
+              <div className="relative h-[120px] w-full overflow-hidden border-b border-white/[0.08] bg-neutral-900/90">
+                <img
+                  src={activeWallpaperThumb}
+                  alt=""
+                  className="h-full w-full object-cover opacity-85"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-neutral-950/75 via-transparent to-black/20" />
+                <img
+                  src="/assets/syrtis-logo.png"
+                  alt=""
+                  className="absolute bottom-2.5 left-3 h-3.5 w-auto opacity-90 drop-shadow-[0_1px_6px_rgba(0,0,0,0.75)]"
+                />
+              </div>
+            ) : hoveredThumb ? (
+              <div className="relative h-[140px] w-full overflow-hidden border-b border-white/[0.08] bg-neutral-900/90">
+                <img
+                  src={hoveredThumb}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover opacity-95"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-neutral-950/70 via-transparent to-transparent" />
+              </div>
+            ) : (
+              <div className="flex min-h-[76px] w-full flex-col justify-between gap-2 border-b border-white/[0.08] bg-gradient-to-br from-white/[0.06] via-neutral-900/80 to-neutral-950 px-3 py-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-white/75">
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${hoveredIndicator.dotClass}`} />
+                    <span>{hoveredIndicator.label}</span>
+                  </span>
+                  {hoveredIsYouTube ? (
+                    <Play className="h-3.5 w-3.5 shrink-0 fill-current text-white/50" aria-hidden="true" />
+                  ) : hoveredIsSearch ? (
+                    <Search className="h-3.5 w-3.5 shrink-0 text-white/50" aria-hidden="true" />
+                  ) : (
+                    <Globe className="h-3.5 w-3.5 shrink-0 text-white/50" aria-hidden="true" />
+                  )}
                 </div>
-              )}
-            </div>
+                {hoveredMeta?.excerpt ? (
+                  <p className="break-words text-[11px] leading-relaxed text-white/75">
+                    {hoveredMeta.excerpt}
+                  </p>
+                ) : hoveredReadableUrl ? (
+                  <p className="break-all font-mono text-[10.5px] leading-relaxed text-white/65">
+                    {hoveredReadableUrl}
+                  </p>
+                ) : null}
+              </div>
+            )}
 
             <div className="px-3 py-2.5">
-              <div className="truncate text-[12px] font-medium text-white">
+              <div className="break-words text-[12px] font-medium leading-snug text-white">
                 {hoveredTab.title}
               </div>
-              <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-white/55">
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${hoveredIndicator.dotClass}`} />
-                <span className="truncate font-mono">{hoveredHost || hoveredIndicator.label}</span>
+              <div className="mt-1 flex items-start gap-1.5 text-[10.5px] leading-snug text-white/60">
+                <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${hoveredIndicator.dotClass}`} />
+                <span className="min-w-0 break-all font-mono">
+                  {hoveredHost || hoveredIndicator.label}
+                </span>
               </div>
             </div>
           </div>,

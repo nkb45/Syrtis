@@ -349,6 +349,10 @@ export function buildYouTubeStreamUrl(
   return `/api/youtube/stream?${params.toString()}`;
 }
 
+function formatNonJsonError(status: number): string {
+  return `Server returned HTTP ${status} (non-JSON response).`;
+}
+
 export async function fetchYouTubeMedia(
   videoId: string,
   signal?: AbortSignal
@@ -364,7 +368,7 @@ export async function fetchYouTubeMedia(
     });
     const data = (await res.json().catch(() => null)) as YouTubeMediaResponse | null;
     if (!data) {
-      return { ok: false, error: 'Invalid server response.' };
+      return { ok: false, error: formatNonJsonError(res.status) };
     }
     return data;
   } catch (err) {
@@ -436,7 +440,7 @@ export async function fetchYouTubeTrending(
         total: 0,
         hasMore: false,
         items: [],
-        error: 'Invalid server response.',
+        error: formatNonJsonError(res.status),
       };
     }
     return data;
@@ -500,7 +504,7 @@ export async function fetchYouTubeSearch(
         items: [],
         nextPageToken: null,
         prevPageToken: null,
-        error: 'Invalid server response.',
+        error: formatNonJsonError(res.status),
       };
     }
     return data;
@@ -561,7 +565,7 @@ export async function fetchYouTubeChannel(
       }
     );
     const data = (await res.json().catch(() => null)) as YouTubeChannelResponse | null;
-    return data ?? { ok: false, channel: null, error: 'Invalid server response.' };
+    return data ?? { ok: false, channel: null, error: formatNonJsonError(res.status) };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
     return {
@@ -608,7 +612,7 @@ export async function fetchYouTubeChannelVideos(
         page,
         hasMore: false,
         items: [],
-        error: 'Invalid server response.',
+        error: formatNonJsonError(res.status),
       }
     );
   } catch (err) {
@@ -652,7 +656,7 @@ export async function fetchYouTubeChannelPlaylists(
         page,
         hasMore: false,
         items: [],
-        error: 'Invalid server response.',
+        error: formatNonJsonError(res.status),
       }
     );
   } catch (err) {
@@ -694,7 +698,7 @@ export async function fetchYouTubeRelated(
         hasMore: false,
         items: [],
         sameChannelItems: [],
-        error: 'Invalid server response.',
+        error: formatNonJsonError(res.status),
       }
     );
   } catch (err) {
@@ -737,7 +741,7 @@ export async function fetchYouTubePlaylist(
         page,
         hasMore: false,
         items: [],
-        error: 'Invalid server response.',
+        error: formatNonJsonError(res.status),
       }
     );
   } catch (err) {
@@ -768,7 +772,7 @@ export async function fetchYouTubeVideoMeta(
     });
     const data = (await res.json().catch(() => null)) as YouTubeVideoResponse | null;
     if (!data) {
-      return { ok: false, error: 'Invalid server response.' };
+      return { ok: false, error: formatNonJsonError(res.status) };
     }
     return data;
   } catch (err) {
