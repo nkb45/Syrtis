@@ -34,8 +34,8 @@ import {
 const execFileAsync = promisify(execFile);
 
 const MAX_QUERY_LENGTH = 200;
-const YTDLP_TIMEOUT_MS = 8_000;
-const YTDLP_MEDIA_TIMEOUT_MS = 20_000;
+const YTDLP_TIMEOUT_MS = 12_000;
+const YTDLP_MEDIA_TIMEOUT_MS = 35_000;
 const STREAM_CONNECT_TIMEOUT_MS = 12_000;
 const MAX_STREAM_REDIRECTS = 3;
 const VIDEO_CACHE_TTL_MS = 300_000;
@@ -657,6 +657,77 @@ export interface YouTubeRouterDeps {
   disableYoutubeJs?: boolean;
 }
 
+interface ClassifiedYtdlpError {
+  code: 'YTDLP_FAILED' | 'YTDLP_TIMEOUT' | 'YTDLP_BOT_CHECK' | 'YTDLP_UNAVAILABLE_VIDEO';
+  message: string;
+  logReason: string;
+}
+
+function summarizeYtdlpError(err: unknown): ClassifiedYtdlpError {
+  const execErr = err as {
+    killed?: boolean;
+    signal?: string | null;
+    code?: number | string;
+    stderr?: string;
+    message?: string;
+  };
+  const rawStderr = typeof execErr?.stderr === 'string' ? execErr.stderr : '';
+  const rawMsg = typeof execErr?.message === 'string' ? execErr.message : String(err);
+  const combined = `${rawStderr}\n${rawMsg}`;
+  const lower = combined.toLowerCase();
+
+  // Strip URLs and collapse whitespace so logs never leak signed URLs or tokens.
+  const firstErrorLine =
+    rawStderr
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.startsWith('ERROR:') || line.length > 0) ||
+    rawMsg.split(/\r?\n/)[0] ||
+    'unknown error';
+  const sanitizedReason = firstErrorLine
+    .replace(/https?:\/\/\S+/gi, '[url]')
+    .replace(/\s+/g, ' ')
+    .slice(0, 240);
+
+  if (execErr?.killed || execErr?.signal === 'SIGTERM' || execErr?.code === 'ETIMEDOUT') {
+    return {
+      code: 'YTDLP_TIMEOUT',
+      message: 'yt-dlp timed out while retrieving playable formats for this video.',
+      logReason: `timeout: ${sanitizedReason}`,
+    };
+  }
+
+  if (lower.includes('sign in to confirm') || lower.includes('not a bot')) {
+    return {
+      code: 'YTDLP_BOT_CHECK',
+      message: 'YouTube blocked this server IP with a bot verification check.',
+      logReason: sanitizedReason,
+    };
+  }
+
+  if (
+    lower.includes('private video') ||
+    lower.includes('video unavailable') ||
+    lower.includes('members-only') ||
+    lower.includes('join this channel') ||
+    lower.includes('sign in to confirm your age') ||
+    lower.includes('age-restricted') ||
+    lower.includes('has not made this video available')
+  ) {
+    return {
+      code: 'YTDLP_UNAVAILABLE_VIDEO',
+      message: 'This video is unavailable, private, age-restricted, or region-locked.',
+      logReason: sanitizedReason,
+    };
+  }
+
+  return {
+    code: 'YTDLP_FAILED',
+    message: 'yt-dlp failed to retrieve playable formats for this video.',
+    logReason: sanitizedReason,
+  };
+}
+
 async function defaultYtdlpRunner(
   binary: string,
   videoId: string
@@ -665,7 +736,16 @@ async function defaultYtdlpRunner(
   const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
   const { stdout } = await execFileAsync(
     binary,
-    ['--dump-single-json', '--no-playlist', '--skip-download', '--no-warnings', '--', canonicalUrl],
+    [
+      '--dump-single-json',
+      '--no-playlist',
+      '--skip-download',
+      '--no-warnings',
+      '--socket-timeout',
+      '10',
+      '--',
+      canonicalUrl,
+    ],
     {
       timeout: YTDLP_TIMEOUT_MS,
       maxBuffer: 2 * 1024 * 1024,
@@ -685,7 +765,16 @@ async function defaultYtdlpMediaRunner(
   const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
   const { stdout } = await execFileAsync(
     binary,
-    ['--dump-single-json', '--no-playlist', '--skip-download', '--no-warnings', '--', canonicalUrl],
+    [
+      '--dump-single-json',
+      '--no-playlist',
+      '--skip-download',
+      '--no-warnings',
+      '--socket-timeout',
+      '15',
+      '--',
+      canonicalUrl,
+    ],
     {
       timeout: YTDLP_MEDIA_TIMEOUT_MS,
       maxBuffer: 8 * 1024 * 1024,
@@ -1207,8 +1296,13 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
           res.json({ ok: true, video: sanitized });
           return;
         }
-      } catch {
-        logger.warn('youtube.video_ytdlp_failed', { videoId: rawId });
+      } catch (err) {
+        const classified = summarizeYtdlpError(err);
+        logger.warn('youtube.video_ytdlp_failed', {
+          videoId: rawId,
+          code: classified.code,
+          reason: classified.logReason,
+        });
       }
     }
 
@@ -1333,13 +1427,18 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
           ext: c.ext,
         })),
       });
-    } catch {
-      logger.warn('youtube.media_resolve_failed', { videoId: rawId });
+    } catch (err) {
+      const classified = summarizeYtdlpError(err);
+      logger.warn('youtube.media_resolve_failed', {
+        videoId: rawId,
+        code: classified.code,
+        reason: classified.logReason,
+      });
       res.status(502).json({
         ok: false,
         available: true,
-        code: 'YTDLP_FAILED',
-        error: 'yt-dlp failed to retrieve playable formats for this video.',
+        code: classified.code,
+        error: classified.message,
       });
     }
   });
@@ -1385,12 +1484,17 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
     let media: ResolvedYtdlpMedia | null;
     try {
       media = await resolveMediaWithCache(ytdlpBin, rawId);
-    } catch {
-      logger.warn('youtube.stream_resolve_failed', { videoId: rawId });
+    } catch (err) {
+      const classified = summarizeYtdlpError(err);
+      logger.warn('youtube.stream_resolve_failed', {
+        videoId: rawId,
+        code: classified.code,
+        reason: classified.logReason,
+      });
       res.status(502).json({
         ok: false,
-        code: 'YTDLP_FAILED',
-        error: 'yt-dlp failed to resolve a playable stream for this video.',
+        code: classified.code,
+        error: classified.message,
       });
       return;
     }
