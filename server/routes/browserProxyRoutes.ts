@@ -21,6 +21,7 @@ import {
 } from '../security/ssrfFetcher.ts';
 import { InvalidTargetUrlError, validateTargetUrl } from '../security/urlValidator.ts';
 import { sendMaybeCompressed } from '../utils/httpCompression.ts';
+import { staticAssetCache } from '../proxy/staticCache.ts';
 import { logger } from '../utils/logger.ts';
 import { proxyDiagnostics } from '../utils/proxyDiagnostics.ts';
 import {
@@ -253,7 +254,17 @@ async function sendAssetStreamResult(
     }
     if (result.etag) res.setHeader('ETag', result.etag);
     if (result.lastModified) res.setHeader('Last-Modified', result.lastModified);
-    await sendMaybeCompressed(req, res, result.statusCode, result.contentType, result.body);
+    const compressionHooks = result.cacheKey
+      ? staticAssetCache.getCompressionHooks(result.cacheKey)
+      : undefined;
+    await sendMaybeCompressed(
+      req,
+      res,
+      result.statusCode,
+      result.contentType,
+      result.body,
+      compressionHooks
+    );
     return;
   }
 

@@ -12,14 +12,24 @@ import { browserSessionStore } from '../proxy/browserSessionStore.ts';
 import { rewriteHtmlDocument } from '../proxy/htmlRewriter.ts';
 import { clearJsAstCache, rewriteJavaScriptAst } from '../proxy/jsRewriter.ts';
 import { handleAssetProxy } from '../proxy/proxyService.ts';
-import { staticAssetCache } from '../proxy/staticCache.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { StaticAssetCache, staticAssetCache } from '../proxy/staticCache.ts';
 import { createBrowserProxyRouter } from '../routes/browserProxyRoutes.ts';
 import { createProxyRouter } from '../routes/proxyRoutes.ts';
 import { createDatabase } from '../db/database.ts';
 import { HistoryRepository } from '../db/historyRepo.ts';
 import { SsrfBlockedError } from '../security/ipGuard.ts';
 import { clearDnsCache, resolveAndValidateDns } from '../security/ssrfFetcher.ts';
-import { sendMaybeCompressed } from '../utils/httpCompression.ts';
+import {
+  negotiateCompressionEncoding,
+  sendMaybeCompressed,
+} from '../utils/httpCompression.ts';
+import {
+  createCompressedStaticMiddleware,
+  resolveStaticCacheControl,
+} from '../utils/staticAssetMiddleware.ts';
 
 function startHttpServer(
   handler: http.RequestListener
@@ -385,5 +395,181 @@ test('/browser/resolve?direct=1 serves directly with scoped CORS & SSRF checks w
   } finally {
     staticAssetCache.clear();
     await srv.close();
+  }
+});
+
+test('sendMaybeCompressed negotiates Brotli (br) over gzip and respects q=0', async () => {
+  assert.equal(
+    negotiateCompressionEncoding('gzip, deflate, br', 'text/javascript; charset=utf-8'),
+    'br'
+  );
+  assert.equal(
+    negotiateCompressionEncoding('br;q=0, gzip;q=1', 'text/css'),
+    'gzip'
+  );
+  assert.equal(
+    negotiateCompressionEncoding('br;q=0, gzip;q=0', 'text/html'),
+    null
+  );
+  assert.equal(
+    negotiateCompressionEncoding('gzip, br', 'image/png'),
+    null
+  );
+
+  const app = express();
+  app.get('/br-test', async (req, res) => {
+    const js = 'export const x = "' + 'syrtis-brotli-'.repeat(120) + '";';
+    await sendMaybeCompressed(req, res, 200, 'application/javascript; charset=utf-8', js);
+  });
+
+  const srv = await startHttpServer(app);
+  try {
+    const rawBr = await new Promise<{ status: number; encoding: string | undefined; vary: string | undefined; body: Buffer }>((resolve, reject) => {
+      http
+        .get(`${srv.origin}/br-test`, { headers: { 'Accept-Encoding': 'gzip, br' } }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              encoding: res.headers['content-encoding'],
+              vary: typeof res.headers['vary'] === 'string' ? res.headers['vary'] : undefined,
+              body: Buffer.concat(chunks),
+            })
+          );
+        })
+        .on('error', reject);
+    });
+    assert.equal(rawBr.status, 200);
+    assert.equal(rawBr.encoding, 'br');
+    assert.ok(rawBr.vary?.toLowerCase().includes('accept-encoding'));
+    assert.ok(zlib.brotliDecompressSync(rawBr.body).toString('utf8').includes('syrtis-brotli-'));
+  } finally {
+    await srv.close();
+  }
+});
+
+test('StaticAssetCache reuses cached br/gzip variants without re-compressing and tracks LRU bytes accurately', async () => {
+  const cache = new StaticAssetCache(8192);
+  const svgBody = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg">' + '<path d="M0 0h10v10z"/>'.repeat(90) + '</svg>', 'utf8');
+  const key = 'svg:https://cdn.example.com/icon.svg';
+  cache.set(
+    key,
+    { statusCode: 200, contentType: 'image/svg+xml; charset=utf-8', body: svgBody },
+    60_000
+  );
+  assert.equal(cache.sizeBytes, svgBody.length);
+
+  let compressCalls = 0;
+  const app = express();
+  app.get('/icon.svg', async (req, res) => {
+    const entry = cache.get(key)!;
+    const baseHooks = cache.getCompressionHooks(key);
+    await sendMaybeCompressed(req, res, entry.statusCode, entry.contentType, entry.body, {
+      ...baseHooks,
+      onCompressed: (enc, data) => {
+        compressCalls += 1;
+        baseHooks.onCompressed?.(enc, data);
+      },
+    });
+  });
+
+  const srv = await startHttpServer(app);
+  try {
+    const requestOnce = (acceptEncoding: string) =>
+      new Promise<{ status: number; encoding: string | undefined; body: Buffer }>((resolve, reject) => {
+        http
+          .get(`${srv.origin}/icon.svg`, { headers: { 'Accept-Encoding': acceptEncoding } }, (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c: Buffer) => chunks.push(c));
+            res.on('end', () =>
+              resolve({
+                status: res.statusCode ?? 0,
+                encoding: res.headers['content-encoding'],
+                body: Buffer.concat(chunks),
+              })
+            );
+          })
+          .on('error', reject);
+      });
+
+    const br1 = await requestOnce('br');
+    const br2 = await requestOnce('br');
+    assert.equal(br1.encoding, 'br');
+    assert.equal(br2.encoding, 'br');
+    assert.equal(compressCalls, 1); // Compressed once, reused on second request
+    assert.ok(cache.sizeBytes > svgBody.length);
+    assert.equal(zlib.brotliDecompressSync(br2.body).toString('utf8'), svgBody.toString('utf8'));
+
+    const gz1 = await requestOnce('gzip');
+    const gz2 = await requestOnce('gzip');
+    assert.equal(gz1.encoding, 'gzip');
+    assert.equal(gz2.encoding, 'gzip');
+    assert.equal(compressCalls, 2); // One for br, one for gzip
+    assert.equal(zlib.gunzipSync(gz2.body).toString('utf8'), svgBody.toString('utf8'));
+
+    cache.clear();
+    assert.equal(cache.sizeBytes, 0);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('createCompressedStaticMiddleware compresses dist assets with br/gzip and applies immutable/no-cache headers', async () => {
+  assert.equal(resolveStaticCacheControl('index.html'), 'no-cache');
+  assert.equal(resolveStaticCacheControl('pwa-sw.js'), 'no-cache');
+  assert.equal(resolveStaticCacheControl('assets/index-npCk1YAn.js'), 'public, max-age=31536000, immutable');
+  assert.equal(resolveStaticCacheControl('assets/syrtis-logo.png'), 'public, max-age=86400');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'syrtis-static-test-'));
+  const assetsDir = path.join(tmpDir, 'assets');
+  fs.mkdirSync(assetsDir, { recursive: true });
+  const jsPayload = 'console.log("' + 'syrtis-static-bundle-'.repeat(120) + '");';
+  fs.writeFileSync(path.join(assetsDir, 'index-AbCd1234.js'), jsPayload, 'utf8');
+  fs.writeFileSync(path.join(tmpDir, 'index.html'), '<!doctype html><html><body>' + 'ok '.repeat(500) + '</body></html>', 'utf8');
+
+  const app = express();
+  app.use(createCompressedStaticMiddleware(tmpDir));
+  app.use(express.static(tmpDir));
+
+  const srv = await startHttpServer(app);
+  try {
+    const fetchRaw = (urlPath: string, headers: Record<string, string>, method = 'GET') =>
+      new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+        const req = http.request(`${srv.origin}${urlPath}`, { method, headers }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+        });
+        req.on('error', reject);
+        req.end();
+      });
+
+    const jsBr = await fetchRaw('/assets/index-AbCd1234.js', { 'Accept-Encoding': 'gzip, br' });
+    assert.equal(jsBr.status, 200);
+    assert.equal(jsBr.headers['content-encoding'], 'br');
+    assert.equal(jsBr.headers['cache-control'], 'public, max-age=31536000, immutable');
+    assert.ok(String(jsBr.headers['vary']).toLowerCase().includes('accept-encoding'));
+    assert.equal(zlib.brotliDecompressSync(jsBr.body).toString('utf8'), jsPayload);
+
+    const js304 = await fetchRaw('/assets/index-AbCd1234.js', {
+      'Accept-Encoding': 'gzip, br',
+      'If-None-Match': String(jsBr.headers['etag']),
+    });
+    assert.equal(js304.status, 304);
+    assert.equal(js304.body.length, 0);
+
+    const htmlBr = await fetchRaw('/', { 'Accept-Encoding': 'br' });
+    assert.equal(htmlBr.status, 200);
+    assert.equal(htmlBr.headers['content-encoding'], 'br');
+    assert.equal(htmlBr.headers['cache-control'], 'no-cache');
+
+    const headRes = await fetchRaw('/assets/index-AbCd1234.js', { 'Accept-Encoding': 'gzip' }, 'HEAD');
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers['content-encoding'], 'gzip');
+    assert.equal(headRes.body.length, 0);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

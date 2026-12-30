@@ -1,4 +1,8 @@
 import { config } from '../config.ts';
+import type {
+  CompressionCacheHooks,
+  SupportedCompressionEncoding,
+} from '../utils/httpCompression.ts';
 
 export interface CachedStaticAsset {
   statusCode: number;
@@ -10,6 +14,8 @@ export interface CachedStaticAsset {
   lastModified?: string;
   expiresAt: number;
   storedAt: number;
+  compressed?: Partial<Record<SupportedCompressionEncoding, Buffer>>;
+  uncompressible?: Partial<Record<SupportedCompressionEncoding, boolean>>;
 }
 
 export const STATIC_CACHE_MAX_ENTRY_BYTES = 1024 * 1024; // 1 MB
@@ -29,6 +35,13 @@ const CACHEABLE_MIME_PREFIXES = [
   'application/vnd.ms-fontobject',
   'application/wasm',
 ];
+
+function computeEntryBytes(entry: CachedStaticAsset): number {
+  let total = entry.body.length;
+  if (entry.compressed?.br) total += entry.compressed.br.length;
+  if (entry.compressed?.gzip) total += entry.compressed.gzip.length;
+  return total;
+}
 
 export function isCacheablePublicAsset(params: {
   statusCode: number;
@@ -77,7 +90,7 @@ export class StaticAssetCache {
     if (!entry) return null;
     if (entry.expiresAt <= now) {
       this.entries.delete(key);
-      this.currentBytes -= entry.body.length;
+      this.currentBytes -= computeEntryBytes(entry);
       return null;
     }
     // LRU touch
@@ -88,7 +101,7 @@ export class StaticAssetCache {
 
   set(
     key: string,
-    value: Omit<CachedStaticAsset, 'expiresAt' | 'storedAt'>,
+    value: Omit<CachedStaticAsset, 'expiresAt' | 'storedAt' | 'compressed' | 'uncompressible'>,
     ttlMs: number,
     now: number = Date.now()
   ): void {
@@ -97,7 +110,7 @@ export class StaticAssetCache {
 
     const existing = this.entries.get(key);
     if (existing) {
-      this.currentBytes -= existing.body.length;
+      this.currentBytes -= computeEntryBytes(existing);
       this.entries.delete(key);
     }
 
@@ -106,7 +119,7 @@ export class StaticAssetCache {
       if (!oldestKey) break;
       const oldest = this.entries.get(oldestKey);
       this.entries.delete(oldestKey);
-      if (oldest) this.currentBytes -= oldest.body.length;
+      if (oldest) this.currentBytes -= computeEntryBytes(oldest);
     }
 
     this.entries.set(key, {
@@ -115,6 +128,69 @@ export class StaticAssetCache {
       storedAt: now,
     });
     this.currentBytes += value.body.length;
+  }
+
+  storeCompressedVariant(
+    key: string,
+    encoding: SupportedCompressionEncoding,
+    data: Buffer,
+    now: number = Date.now()
+  ): void {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    if (entry.expiresAt <= now) {
+      this.entries.delete(key);
+      this.currentBytes -= computeEntryBytes(entry);
+      return;
+    }
+    if (data.length === 0 || data.length >= entry.body.length) return;
+
+    const previousLen = entry.compressed?.[encoding]?.length ?? 0;
+    const delta = data.length - previousLen;
+
+    // Never evict the target entry itself or exceed cache maxBytes
+    if (computeEntryBytes(entry) + delta > this.maxBytes) return;
+
+    while (this.currentBytes + delta > this.maxBytes && this.entries.size > 1) {
+      let evictedKey: string | null = null;
+      for (const candidateKey of this.entries.keys()) {
+        if (candidateKey !== key) {
+          evictedKey = candidateKey;
+          break;
+        }
+      }
+      if (!evictedKey) break;
+      const evicted = this.entries.get(evictedKey);
+      this.entries.delete(evictedKey);
+      if (evicted) this.currentBytes -= computeEntryBytes(evicted);
+    }
+
+    if (this.currentBytes + delta > this.maxBytes) return;
+
+    if (!entry.compressed) entry.compressed = {};
+    entry.compressed[encoding] = data;
+    this.currentBytes += delta;
+  }
+
+  markUncompressible(key: string, encoding: SupportedCompressionEncoding): void {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    if (!entry.uncompressible) entry.uncompressible = {};
+    entry.uncompressible[encoding] = true;
+  }
+
+  getCompressionHooks(key: string): CompressionCacheHooks {
+    const entry = this.entries.get(key);
+    return {
+      precompressed: entry?.compressed,
+      uncompressible: entry?.uncompressible,
+      onCompressed: (encoding, data) => {
+        this.storeCompressedVariant(key, encoding, data);
+      },
+      onUncompressible: (encoding) => {
+        this.markUncompressible(key, encoding);
+      },
+    };
   }
 
   get sizeBytes(): number {

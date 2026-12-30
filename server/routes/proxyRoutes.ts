@@ -9,6 +9,7 @@ import { SsrfBlockedError } from '../security/ipGuard.ts';
 import { FetchTimeoutError, ResponseTooLargeError } from '../security/ssrfFetcher.ts';
 import { InvalidTargetUrlError } from '../security/urlValidator.ts';
 import { sendMaybeCompressed } from '../utils/httpCompression.ts';
+import { staticAssetCache } from '../proxy/staticCache.ts';
 import { logger } from '../utils/logger.ts';
 import {
   getPublicErrorMessage,
@@ -174,7 +175,17 @@ export function createProxyRouter(historyRepo: HistoryRepository): Router {
       // Allow opaque-origin ('null') sandboxed proxy iframes to load proxied fonts/assets
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-      await sendMaybeCompressed(req, res, result.statusCode, result.contentType, result.body);
+      const compressionHooks = result.cacheKey
+        ? staticAssetCache.getCompressionHooks(result.cacheKey)
+        : undefined;
+      await sendMaybeCompressed(
+        req,
+        res,
+        result.statusCode,
+        result.contentType,
+        result.body,
+        compressionHooks
+      );
     } catch (err) {
       const classified = classifyProxyError(err);
       logger.warn('proxy.asset.failed', { code: classified.code, status: classified.status });

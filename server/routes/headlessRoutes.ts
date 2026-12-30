@@ -23,6 +23,7 @@ import {
   type SsrfFetchResponse,
 } from '../security/ssrfFetcher.ts';
 import { InvalidTargetUrlError } from '../security/urlValidator.ts';
+import { sendMaybeCompressed } from '../utils/httpCompression.ts';
 import { logger } from '../utils/logger.ts';
 
 const STOP_TOKEN_MAX_AGE_MS = 60_000;
@@ -619,11 +620,11 @@ export function createHeadlessRouter(): Router {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Referrer-Policy', 'no-referrer');
 
-      const sendWithConditionalCache = (
+      const sendWithConditionalCache = async (
         statusCode: number,
         body: Buffer,
         responseContentType: string
-      ): void => {
+      ): Promise<void> => {
         if (isFontOrCss && statusCode === 200) {
           const etag = `W/"${crypto.createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
           res.setHeader('ETag', etag);
@@ -633,8 +634,7 @@ export function createHeadlessRouter(): Router {
             return;
           }
         }
-        res.setHeader('Content-Type', responseContentType);
-        res.status(statusCode).send(body);
+        await sendMaybeCompressed(req, res, statusCode, responseContentType, body);
       };
 
       if (
@@ -650,7 +650,7 @@ export function createHeadlessRouter(): Router {
               ? resolved
               : store.register(resolved, upstream!.finalUrl || entry.url, 'other')
         );
-        sendWithConditionalCache(
+        await sendWithConditionalCache(
           upstream.statusCode,
           Buffer.from(rewritten, 'utf8'),
           'text/css; charset=utf-8'
@@ -679,8 +679,7 @@ export function createHeadlessRouter(): Router {
           });
           outSvg = Buffer.from($.xml(), 'utf8');
         }
-        res.setHeader('Content-Type', 'image/svg+xml');
-        res.status(upstream.statusCode).send(outSvg);
+        await sendMaybeCompressed(req, res, upstream.statusCode, 'image/svg+xml', outSvg);
         return;
       }
 
@@ -697,7 +696,7 @@ export function createHeadlessRouter(): Router {
         mime === 'application/x-font-woff' ||
         mime === 'application/octet-stream'
       ) {
-        sendWithConditionalCache(upstream.statusCode, upstream.body, contentType);
+        await sendWithConditionalCache(upstream.statusCode, upstream.body, contentType);
         return;
       }
 

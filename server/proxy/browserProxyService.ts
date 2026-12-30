@@ -59,6 +59,7 @@ export type BrowserAssetStreamResult =
       etag?: string;
       lastModified?: string;
       cacheHit?: boolean;
+      cacheKey?: string;
     }
   | {
       kind: 'stream';
@@ -661,7 +662,17 @@ async function executeBrowserAssetStream(
 
   // Check safe public static caches when no session cookies and no Range header
   if (!cookieHeader && !params.rangeHeader) {
-    const cachedBin = staticAssetCache.get(`bin:${targetUrl}`) ?? staticAssetCache.get(`svg:${targetUrl}`) ?? staticAssetCache.get(targetUrl);
+    const candidateBinKeys = [`bin:${targetUrl}`, `svg:${targetUrl}`, targetUrl];
+    let cachedBinKey: string | undefined;
+    let cachedBin: ReturnType<typeof staticAssetCache.get> = null;
+    for (const key of candidateBinKeys) {
+      const entry = staticAssetCache.get(key);
+      if (entry) {
+        cachedBin = entry;
+        cachedBinKey = key;
+        break;
+      }
+    }
     if (cachedBin) {
       proxyDiagnostics.recordCacheHit();
       if (params.ifNoneMatch && cachedBin.etag && params.ifNoneMatch === cachedBin.etag) {
@@ -711,6 +722,7 @@ async function executeBrowserAssetStream(
         etag: cachedBin.etag,
         lastModified: cachedBin.lastModified,
         cacheHit: true,
+        cacheKey: cachedBinKey,
       };
     }
 
@@ -915,9 +927,10 @@ async function executeBrowserAssetStream(
       try {
         const rawBuf = await readStreamWithLimit(upstream.stream, config.maxAssetBytes);
         const body = sanitizeSvgBuffer(rawBuf);
+        const svgKey = `svg:${targetUrl}`;
         if (cacheInfo.cacheable) {
           staticAssetCache.set(
-            `svg:${targetUrl}`,
+            svgKey,
             {
               statusCode: upstream.statusCode,
               contentType: 'image/svg+xml; charset=utf-8',
@@ -949,6 +962,7 @@ async function executeBrowserAssetStream(
           cacheControl: cacheInfo.cacheable ? 'private, max-age=120' : undefined,
           etag: upstream.headers['etag'],
           lastModified: upstream.headers['last-modified'],
+          cacheKey: cacheInfo.cacheable ? svgKey : undefined,
         };
       } catch (err) {
         upstream.abort();

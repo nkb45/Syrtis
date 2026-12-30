@@ -53,6 +53,7 @@ export interface AssetProxyResult {
   cacheControl?: string;
   etag?: string;
   lastModified?: string;
+  cacheKey?: string;
 }
 
 function decryptAndValidateSessionUrl(sessionId: string, encryptedToken: string): {
@@ -193,7 +194,17 @@ export async function handleAssetProxy(
 ): Promise<AssetProxyResult> {
   const { aesKey, targetUrl } = decryptAndValidateSessionUrl(sessionId, encryptedToken);
 
-  const cachedBin = staticAssetCache.get(`bin:${targetUrl}`) ?? staticAssetCache.get(`svg:${targetUrl}`) ?? staticAssetCache.get(targetUrl);
+  const candidateBinKeys = [`bin:${targetUrl}`, `svg:${targetUrl}`, targetUrl];
+  let cachedBinKey: string | undefined;
+  let cachedBin: ReturnType<typeof staticAssetCache.get> = null;
+  for (const key of candidateBinKeys) {
+    const entry = staticAssetCache.get(key);
+    if (entry) {
+      cachedBin = entry;
+      cachedBinKey = key;
+      break;
+    }
+  }
   if (cachedBin) {
     if (ifNoneMatch && cachedBin.etag && ifNoneMatch === cachedBin.etag) {
       return {
@@ -212,6 +223,7 @@ export async function handleAssetProxy(
       cacheControl: 'private, max-age=120',
       etag: cachedBin.etag,
       lastModified: cachedBin.lastModified,
+      cacheKey: cachedBinKey,
     };
   }
 
@@ -292,9 +304,10 @@ export async function handleAssetProxy(
 
   if (mime === 'image/svg+xml') {
     const safeSvg = sanitizeSvgBuffer(upstream.body);
+    const svgKey = `svg:${targetUrl}`;
     if (cacheInfo.cacheable) {
       staticAssetCache.set(
-        `svg:${targetUrl}`,
+        svgKey,
         {
           statusCode: upstream.statusCode,
           contentType: 'image/svg+xml; charset=utf-8',
@@ -312,12 +325,14 @@ export async function handleAssetProxy(
       cacheControl: cacheInfo.cacheable ? 'private, max-age=120' : undefined,
       etag: upstream.headers['etag'],
       lastModified: upstream.headers['last-modified'],
+      cacheKey: cacheInfo.cacheable ? svgKey : undefined,
     };
   }
 
+  const binKey = `bin:${targetUrl}`;
   if (cacheInfo.cacheable) {
     staticAssetCache.set(
-      `bin:${targetUrl}`,
+      binKey,
       {
         statusCode: upstream.statusCode,
         contentType: upstream.contentType,
@@ -336,5 +351,6 @@ export async function handleAssetProxy(
     cacheControl: cacheInfo.cacheable ? 'private, max-age=120' : undefined,
     etag: upstream.headers['etag'],
     lastModified: upstream.headers['last-modified'],
+    cacheKey: cacheInfo.cacheable ? binKey : undefined,
   };
 }

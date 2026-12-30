@@ -20,6 +20,10 @@ import { createVBrowserPlusRouter } from './server/routes/vbrowserPlusRoutes.ts'
 import { createYouTubeRouter } from './server/routes/youtubeRoutes.ts';
 import { logger } from './server/utils/logger.ts';
 import {
+  createCompressedStaticMiddleware,
+  resolveStaticCacheControl,
+} from './server/utils/staticAssetMiddleware.ts';
+import {
   isProxyOriginHostMatch,
   isProxyOriginRequest,
 } from './server/vbrowserPlus/originHelper.ts';
@@ -132,8 +136,17 @@ export async function createHorizonServer(deps: HorizonServerDeps = {}) {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
+      app.use(createCompressedStaticMiddleware(distDir));
+      app.use(
+        express.static(distDir, {
+          setHeaders: (res, filePath) => {
+            const relPath = path.relative(distDir, filePath);
+            res.setHeader('Cache-Control', resolveStaticCacheControl(relPath));
+          },
+        })
+      );
       app.get('*', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }
