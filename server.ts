@@ -33,6 +33,7 @@ import { attachWispGateway } from './server/vbrowserPlus/wispGateway.ts';
 export interface HorizonServerDeps {
   wispTokenManager?: WispTokenManager;
   scramjetProxyApp?: express.Express;
+  httpServer?: http.Server;
 }
 
 export async function createHorizonServer(deps: HorizonServerDeps = {}) {
@@ -118,8 +119,13 @@ export async function createHorizonServer(deps: HorizonServerDeps = {}) {
 
   if (!config.isProduction) {
     const { createServer: createViteServer } = await import('vite');
+    const enableHmr = Boolean(deps.httpServer) && process.env.DISABLE_HMR !== 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: enableHmr,
+        ws: enableHmr ? { server: deps.httpServer } : false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -146,15 +152,18 @@ if (isMainModule) {
   });
   const scramjetApp = createScramjetProxyApp(config, sharedWispTokenManager);
 
+  const server = http.createServer();
+  // Keep-alive slightly above common reverse-proxy idle timeouts (e.g. Render 60s) to avoid 502s.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
   createHorizonServer({
     wispTokenManager: sharedWispTokenManager,
     scramjetProxyApp: scramjetApp,
+    httpServer: server,
   })
     .then((app) => {
-      const server = http.createServer(app);
-      // Keep-alive slightly above common reverse-proxy idle timeouts (e.g. Render 60s) to avoid 502s.
-      server.keepAliveTimeout = 65_000;
-      server.headersTimeout = 66_000;
+      server.on('request', app);
       attachWebSocketProxy(server);
       attachHeadlessWebSocket(server);
       attachWispGateway(server, {

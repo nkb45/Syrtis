@@ -134,6 +134,31 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'disable-hmr-client-ws',
+        apply: 'serve',
+        enforce: 'post',
+        transform(code: string, id: string) {
+          if (process.env.DISABLE_HMR !== 'true') {
+            return null;
+          }
+          const normalizedId = id.replace(/\\/g, '/');
+          if (normalizedId.endsWith('/vite/dist/client/client.mjs')) {
+            const target = 'const createWebSocketModuleRunnerTransport = (options) => {';
+            if (!code.includes(target)) {
+              return null;
+            }
+            return {
+              code: code.replace(
+                target,
+                'const createWebSocketModuleRunnerTransport = () => ({ connect() {}, disconnect() {}, send() {} }); const _unusedCreateWebSocketModuleRunnerTransport = (options) => {',
+              ),
+              map: null,
+            };
+          }
+          return null;
+        },
+      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
