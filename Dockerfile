@@ -8,6 +8,9 @@ ARG YTDLP_SHA256=""
 
 ENV NODE_ENV=production \
     PORT=10000 \
+    REQUIRE_HTTPS=true \
+    VBROWSER_PLUS_ENABLED=true \
+    VBROWSER_PLUS_ALLOW_SAME_ORIGIN=true \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     LIGHTPANDA_BINARY_PATH=/usr/local/bin/lightpanda \
     YTDLP_BINARY_PATH=/usr/local/bin/yt-dlp
