@@ -899,6 +899,9 @@ export async function defaultStreamFetcher(
               ? rawContentRange.trim()
               : null;
 
+          if (options.signal) {
+            options.signal.removeEventListener('abort', onPreHeadersAbort);
+          }
           const abort = () => {
             if (!res.destroyed) res.destroy();
             if (!req.destroyed) req.destroy();
@@ -932,6 +935,10 @@ export async function defaultStreamFetcher(
         }
       );
 
+      const onPreHeadersAbort = () => {
+        if (!req.destroyed) req.destroy();
+      };
+
       req.on('timeout', () => {
         req.destroy();
         fail(new Error('Upstream media connection timed out.'));
@@ -946,13 +953,7 @@ export async function defaultStreamFetcher(
           fail(new Error('Stream aborted by client.'));
           return;
         }
-        options.signal.addEventListener(
-          'abort',
-          () => {
-            if (!req.destroyed) req.destroy();
-          },
-          { once: true }
-        );
+        options.signal.addEventListener('abort', onPreHeadersAbort, { once: true });
       }
 
       req.end();
@@ -1029,7 +1030,7 @@ async function discoverInvidiousInstances(appConfig: AppConfig): Promise<string[
   }
 }
 
-async function buildInvidiousInstanceList(appConfig: AppConfig): Promise<string[]> {
+async function buildInvidiousInstanceList(appConfig: AppConfig, includeDiscovery = false): Promise<string[]> {
   const seen = new Set<string>();
   const add = (raw: string | undefined) => {
     const normalized = normalizeTrustedInstanceOrigin(raw);
@@ -1045,9 +1046,11 @@ async function buildInvidiousInstanceList(appConfig: AppConfig): Promise<string[
     for (const fallback of DEFAULT_INVIDIOUS_INSTANCES) {
       add(fallback);
     }
-    const discovered = await discoverInvidiousInstances(appConfig);
-    for (const inst of discovered) {
-      add(inst);
+    if (includeDiscovery) {
+      const discovered = await discoverInvidiousInstances(appConfig);
+      for (const inst of discovered) {
+        add(inst);
+      }
     }
   }
   return Array.from(seen).slice(0, MAX_INVIDIOUS_ATTEMPTS);
@@ -1105,32 +1108,33 @@ async function fetchSingleInvidiousInstance(
   }
 }
 
-async function defaultInvidiousVideoFetcher(
+async function probeInvidiousInstances(
+  instances: string[],
   videoId: string,
-  appConfig: AppConfig
-): Promise<ResolvedInvidiousMedia | null> {
-  if (!isValidYouTubeVideoId(videoId)) return null;
-  const instances = await buildInvidiousInstanceList(appConfig);
-  if (instances.length === 0) return null;
-
-  const perInstanceTimeoutMs = Math.min(appConfig.invidiousTimeoutMs, 6_000);
+  perInstanceTimeoutMs: number
+): Promise<{ resolved: ResolvedInvidiousMedia | null; errors: string[] }> {
   const controller = new AbortController();
   let sawEmptyFormats: ResolvedInvidiousMedia | null = null;
   const errors: string[] = [];
 
   try {
-    return await new Promise<ResolvedInvidiousMedia>((resolve, reject) => {
-      let pending = instances.length;
-      let settled = false;
+    return await new Promise<{ resolved: ResolvedInvidiousMedia | null; errors: string[] }>(
+      (resolve) => {
+        let pending = instances.length;
+        let settled = false;
 
-      for (const origin of instances) {
-        void fetchSingleInvidiousInstance(origin, videoId, perInstanceTimeoutMs, controller.signal).then(
-          (result) => {
+        for (const origin of instances) {
+          void fetchSingleInvidiousInstance(
+            origin,
+            videoId,
+            perInstanceTimeoutMs,
+            controller.signal
+          ).then((result) => {
             if (settled) return;
             if (result.resolved && result.resolved.candidates.length > 0) {
               settled = true;
               controller.abort();
-              resolve(result.resolved);
+              resolve({ resolved: result.resolved, errors });
               return;
             }
             if (result.resolved && !sawEmptyFormats) {
@@ -1142,21 +1146,60 @@ async function defaultInvidiousVideoFetcher(
             pending -= 1;
             if (pending === 0) {
               settled = true;
-              if (sawEmptyFormats) {
-                resolve(sawEmptyFormats);
-              } else {
-                reject(new Error(errors.join('; ') || 'No Invidious instances responded.'));
-              }
+              resolve({ resolved: sawEmptyFormats, errors });
             }
-          }
-        );
+          });
+        }
       }
-    });
+    );
   } finally {
     if (!controller.signal.aborted) {
       controller.abort();
     }
   }
+}
+
+async function defaultInvidiousVideoFetcher(
+  videoId: string,
+  appConfig: AppConfig
+): Promise<ResolvedInvidiousMedia | null> {
+  if (!isValidYouTubeVideoId(videoId)) return null;
+  const primaryInstances = await buildInvidiousInstanceList(appConfig, false);
+  if (primaryInstances.length === 0) return null;
+
+  const perInstanceTimeoutMs = Math.min(appConfig.invidiousTimeoutMs, 9_000);
+  const primary = await probeInvidiousInstances(primaryInstances, videoId, perInstanceTimeoutMs);
+  if (primary.resolved && primary.resolved.candidates.length > 0) {
+    return primary.resolved;
+  }
+
+  const hasExplicit = Boolean(appConfig.invidiousBaseUrl) || appConfig.invidiousInstances.length > 0;
+  let allErrors = primary.errors;
+  let sawEmptyFormats = primary.resolved;
+
+  if (!hasExplicit) {
+    const discovered = await discoverInvidiousInstances(appConfig);
+    const extraInstances = discovered.filter((origin) => !primaryInstances.includes(origin));
+    if (extraInstances.length > 0) {
+      const secondary = await probeInvidiousInstances(
+        extraInstances.slice(0, MAX_INVIDIOUS_ATTEMPTS),
+        videoId,
+        Math.min(perInstanceTimeoutMs, 6_000)
+      );
+      if (secondary.resolved && secondary.resolved.candidates.length > 0) {
+        return secondary.resolved;
+      }
+      if (!sawEmptyFormats && secondary.resolved) {
+        sawEmptyFormats = secondary.resolved;
+      }
+      allErrors = [...allErrors, ...secondary.errors];
+    }
+  }
+
+  if (sawEmptyFormats) {
+    return sawEmptyFormats;
+  }
+  throw new Error(allErrors.join('; ') || 'No Invidious instances responded.');
 }
 
 interface ClassifiedYtdlpError {
@@ -2015,7 +2058,11 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
       media.candidates[0];
 
     const abortController = new AbortController();
+    let clientClosed = false;
     const onClientClose = () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+      }
       if (!abortController.signal.aborted) {
         abortController.abort();
       }
@@ -2030,7 +2077,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
         allowedInstanceOrigin: media.instanceOrigin,
       });
 
-      if (res.writableEnded || res.destroyed) {
+      if (clientClosed || res.writableEnded || res.destroyed) {
         upstream.abort();
         return;
       }
@@ -2047,13 +2094,48 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
         res.setHeader('Content-Range', upstream.contentRange);
       }
 
+      let cleanedUp = false;
       const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
         res.removeListener('close', onClientClose);
+        res.removeListener('close', onStreamClose);
+        upstream.stream.unpipe(res);
         upstream.abort();
       };
-      res.once('close', cleanup);
-      upstream.stream.once('error', () => {
-        logger.warn('youtube.stream_pipe_error', { videoId: rawId });
+      const onStreamClose = () => {
+        if (!res.writableEnded) {
+          clientClosed = true;
+        }
+        if (!abortController.signal.aborted) {
+          abortController.abort();
+        }
+        cleanup();
+      };
+      res.removeListener('close', onClientClose);
+      res.once('close', onStreamClose);
+      upstream.stream.once('error', (err) => {
+        const isClientDisconnect =
+          clientClosed || abortController.signal.aborted || res.destroyed || res.writableEnded;
+        if (isClientDisconnect) {
+          cleanup();
+          return;
+        }
+        mediaCache.delete(rawId);
+        const errCode =
+          err instanceof Error && 'code' in err && typeof (err as NodeJS.ErrnoException).code === 'string'
+            ? (err as NodeJS.ErrnoException).code
+            : undefined;
+        const reason =
+          err instanceof Error
+            ? err.message.replace(/https?:\/\/\S+/gi, '[url]').slice(0, 240)
+            : 'Unknown stream pipe error';
+        logger.warn('youtube.stream_pipe_error', {
+          videoId: rawId,
+          quality,
+          ...(errCode ? { code: errCode } : {}),
+          reason,
+        });
         if (!res.headersSent) {
           res.status(502).end();
         } else if (!res.writableEnded) {
@@ -2062,12 +2144,17 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
         cleanup();
       });
       upstream.stream.pipe(res);
-    } catch {
+    } catch (err) {
       res.removeListener('close', onClientClose);
       if (abortController.signal.aborted || res.destroyed) {
         return;
       }
-      logger.warn('youtube.stream_upstream_failed', { videoId: rawId, quality });
+      mediaCache.delete(rawId);
+      const reason =
+        err instanceof Error
+          ? err.message.replace(/https?:\/\/\S+/gi, '[url]').slice(0, 240)
+          : 'Unknown stream error';
+      logger.warn('youtube.stream_upstream_failed', { videoId: rawId, quality, reason });
       if (!res.headersSent) {
         res.status(502).json({
           ok: false,

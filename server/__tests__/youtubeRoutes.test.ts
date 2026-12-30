@@ -421,4 +421,158 @@ describe('youtubeRoutes API and metadata sanitization', () => {
       assert.equal(capturedRange, 'bytes=0-7');
     });
   });
+
+  it('suppresses stream_pipe_error on client abort and invalidates cache on real upstream stream errors', async () => {
+    clearYouTubeCaches();
+    let resolveCount = 0;
+    let streamCount = 0;
+    const rawInvidious = {
+      title: 'Pipe Error Video',
+      author: 'Pipe Channel',
+      lengthSeconds: 60,
+      formatStreams: [
+        {
+          url: 'https://inv.example/videoplayback?itag=18',
+          itag: '18',
+          qualityLabel: '360p',
+          container: 'mp4',
+        },
+      ],
+    };
+
+    const origWarn = console.warn;
+    const warnings: string[] = [];
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+    };
+
+    try {
+      const router = createYouTubeRouter({
+        appConfig: loadConfig(),
+        invidiousFetcher: async (videoId) => {
+          resolveCount += 1;
+          const candidates = extractInvidiousCandidates(rawInvidious, 'https://inv.example');
+          const metadata = sanitizeInvidiousMetadata(rawInvidious, videoId);
+          return {
+            videoId,
+            title: metadata.title,
+            channelTitle: metadata.channelTitle,
+            durationSeconds: metadata.durationSeconds,
+            instanceOrigin: 'https://inv.example',
+            defaultQuality: '360p',
+            candidates,
+            metadata,
+          };
+        },
+        streamFetcher: async (_targetUrl, opts) => {
+          streamCount += 1;
+          if (streamCount === 1) {
+            // Simulate a client disconnecting mid-stream, which triggers an upstream abort error.
+            let pushTimer: ReturnType<typeof setTimeout> | undefined;
+            const stream = new Readable({
+              read() {
+                if (!pushTimer) {
+                  this.push(Buffer.from('hello '));
+                  pushTimer = setTimeout(() => {
+                    this.push(Buffer.from('world'));
+                    this.push(null);
+                  }, 500);
+                }
+              },
+            });
+            const abort = () => {
+              if (pushTimer) clearTimeout(pushTimer);
+              stream.destroy(new Error('aborted'));
+            };
+            opts.signal?.addEventListener('abort', abort, { once: true });
+            return {
+              statusCode: 200,
+              contentType: 'video/mp4',
+              contentLength: '11',
+              contentRange: null,
+              acceptRanges: 'bytes',
+              stream,
+              abort,
+            };
+          }
+
+          if (streamCount === 2) {
+            // Simulate a genuine upstream drop while the client is still connected.
+            const stream = new Readable({
+              read() {
+                this.push(Buffer.from('partial'));
+                setTimeout(() => {
+                  const err = new Error('Connection reset https://inv.example/secret?sig=XYZ') as NodeJS.ErrnoException;
+                  err.code = 'ECONNRESET';
+                  this.destroy(err);
+                }, 15);
+              },
+            });
+            return {
+              statusCode: 200,
+              contentType: 'video/mp4',
+              contentLength: '100',
+              contentRange: null,
+              acceptRanges: 'bytes',
+              stream,
+              abort: () => {
+                if (!stream.destroyed) stream.destroy();
+              },
+            };
+          }
+
+          return {
+            statusCode: 200,
+            contentType: 'video/mp4',
+            contentLength: '4',
+            contentRange: null,
+            acceptRanges: 'bytes',
+            stream: Readable.from([Buffer.from('good')]),
+            abort: () => {},
+          };
+        },
+      });
+
+      await withServer(router, async (baseUrl) => {
+        // 1. Client abort mid-stream -> must NOT emit youtube.stream_pipe_error
+        const ac = new AbortController();
+        const res1 = await fetch(`${baseUrl}/api/youtube/stream?id=dQw4w9WgXcQ`, {
+          signal: ac.signal,
+        });
+        assert.equal(res1.status, 200);
+        const reader = res1.body?.getReader();
+        assert.ok(reader);
+        await reader.read();
+        ac.abort();
+        await new Promise((r) => setTimeout(r, 40));
+        assert.equal(
+          warnings.some((w) => w.includes('youtube.stream_pipe_error')),
+          false,
+          'Client disconnect must not log youtube.stream_pipe_error'
+        );
+        assert.equal(resolveCount, 1);
+
+        // 2. Real upstream drop mid-stream -> logs sanitized reason & invalidates mediaCache
+        try {
+          const res2 = await fetch(`${baseUrl}/api/youtube/stream?id=dQw4w9WgXcQ`);
+          await res2.arrayBuffer();
+        } catch {
+          // Expected premature close from upstream reset
+        }
+        await new Promise((r) => setTimeout(r, 40));
+        const pipeWarn = warnings.find((w) => w.includes('youtube.stream_pipe_error'));
+        assert.ok(pipeWarn, 'Real upstream error should log youtube.stream_pipe_error');
+        assert.equal(pipeWarn.includes('ECONNRESET'), true);
+        assert.equal(pipeWarn.includes('secret'), false, 'Upstream URL must be stripped from log');
+
+        // 3. Next request must re-resolve because cache was invalidated
+        const res3 = await fetch(`${baseUrl}/api/youtube/stream?id=dQw4w9WgXcQ`);
+        assert.equal(res3.status, 200);
+        assert.equal(await res3.text(), 'good');
+        assert.equal(resolveCount, 2);
+      });
+    } finally {
+      console.warn = origWarn;
+    }
+  });
 });
