@@ -113,6 +113,9 @@ const COPY = {
 export function AboutBlankCloaker() {
   const [lang, setLang] = useUiLang();
   const [config, setConfig] = useState<AboutBlankConfig>(() => loadAboutBlankConfig());
+  const [autoLaunchPending, setAutoLaunchPending] = useState<boolean>(
+    () => isTopLevelWindow() && config.autoLaunch
+  );
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [statusTone, setStatusTone] = useState<'error' | 'info'>('info');
   const [showOptions, setShowOptions] = useState(false);
@@ -185,13 +188,39 @@ export function AboutBlankCloaker() {
   useEffect(() => {
     if (autoAttemptedRef.current) return;
     autoAttemptedRef.current = true;
-    if (!isTopLevelWindow()) return;
-    const result = launchAboutBlankCloak(config, resolveAboutBlankAutoLaunchPath(config));
-    if (!result.ok && result.reason === 'popup_blocked') {
-      setStatusTone('error');
-      setStatusMessage(t.autoBlocked);
+    if (!isTopLevelWindow()) {
+      setAutoLaunchPending(false);
+      return;
     }
-  }, [config, t.autoBlocked]);
+    const result = launchAboutBlankCloak(config, resolveAboutBlankAutoLaunchPath(config));
+    if (result.ok) {
+      if (config.autoLaunch && !config.redirectUrl.trim()) {
+        try {
+          window.close();
+        } catch {
+          // Browsers may ignore close() for tabs not opened by script.
+        }
+        try {
+          window.location.replace('about:blank');
+        } catch {
+          setAutoLaunchPending(false);
+        }
+      } else if (!config.autoLaunch) {
+        setAutoLaunchPending(false);
+      }
+      return;
+    }
+
+    setAutoLaunchPending(false);
+    setStatusTone('error');
+    if (result.reason === 'popup_blocked') {
+      setStatusMessage(t.autoBlocked);
+    } else if (result.reason === 'invalid_redirect') {
+      setStatusMessage(t.invalidRedirect);
+    } else {
+      setStatusMessage(t.documentError);
+    }
+  }, [config, t.autoBlocked, t.documentError, t.invalidRedirect]);
 
   const handleReset = useCallback(() => {
     setConfig({ ...DEFAULT_ABOUT_BLANK_CONFIG });
@@ -206,6 +235,10 @@ export function AboutBlankCloaker() {
 
   const isInPreviewFrame = typeof window !== 'undefined' && window.self !== window.top;
   const previewTitle = config.title.trim() || 'about:blank';
+
+  if (autoLaunchPending) {
+    return <div className="min-h-full w-full bg-[#0a0a0c]" aria-busy="true" />;
+  }
 
   return (
     <div
