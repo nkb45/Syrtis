@@ -84,7 +84,6 @@ let transport = null;
 let activeSessionCodec = null;
 let initPromise = null;
 let activeTabId = null;
-let previewTabId = null;
 let lastHistoryPushTabId = null;
 let refreshTimerId = null;
 const framesByTab = new Map();
@@ -410,17 +409,11 @@ async function refreshTransport(wispUrl, expiresAt) {
   scheduleTokenRefresh(expiresAt);
 }
 
-function applyFrameVisibility() {
-  const visibleTabId = previewTabId || activeTabId;
-  for (const [id, entry] of framesByTab.entries()) {
-    entry.iframe.dataset.active = id === visibleTabId ? 'true' : 'false';
-  }
-}
-
 function setActiveTabVisibility(tabId) {
   activeTabId = tabId;
-  previewTabId = null;
-  applyFrameVisibility();
+  for (const [id, entry] of framesByTab.entries()) {
+    entry.iframe.dataset.active = id === tabId ? 'true' : 'false';
+  }
 }
 
 function extractFallbackDecodedUrl(frame, iframe) {
@@ -454,7 +447,7 @@ function ensureFrameForTab(tabId) {
   const iframe = document.createElement('iframe');
   iframe.id = 'vbp-frame-' + tabId.replace(/[^a-zA-Z0-9_-]/g, '');
   iframe.className = 'vbp-frame';
-  iframe.dataset.active = tabId === (previewTabId || activeTabId) ? 'true' : 'false';
+  iframe.dataset.active = tabId === activeTabId ? 'true' : 'false';
   stageEl.appendChild(iframe);
 
   const frame = controller.createFrame(iframe);
@@ -674,19 +667,9 @@ window.addEventListener('message', async (event) => {
       return;
     }
 
-    if (msg.type === 'VBP_PREVIEW_TAB') {
-      previewTabId = typeof msg.tabId === 'string' && msg.tabId ? msg.tabId : null;
-      applyFrameVisibility();
-      return;
-    }
-
     if (msg.type === 'VBP_CLOSE_TAB') {
       if (typeof msg.tabId === 'string') {
-        if (previewTabId === msg.tabId) {
-          previewTabId = null;
-        }
         closeTabFrame(msg.tabId);
-        applyFrameVisibility();
       }
       return;
     }

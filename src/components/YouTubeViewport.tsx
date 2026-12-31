@@ -101,8 +101,6 @@ function parseDirectHttpUrl(raw: string): string | null {
 interface YouTubeViewportProps {
   parsed: ParsedYouTubeUrl;
   isActive: boolean;
-  isPreviewed?: boolean;
-  previewStyle?: React.CSSProperties;
   useChromeTopInset?: boolean;
   reloadKey: number;
   canGoBack: boolean;
@@ -735,8 +733,6 @@ function YtDlpVideoPlayer({
 export function YouTubeViewport({
   parsed,
   isActive,
-  isPreviewed = false,
-  previewStyle,
   useChromeTopInset = false,
   reloadKey,
   canGoBack,
@@ -1620,14 +1616,9 @@ export function YouTubeViewport({
 
   return (
     <div
-      style={!isActive && isPreviewed ? previewStyle : undefined}
       className={`h-full w-full flex-1 flex-col overflow-hidden ${
-        isYtTheme
-          ? 'bg-[#0f0f0f] text-[#f1f1f1]'
-          : !isActive && isPreviewed
-            ? 'bg-neutral-950/95 text-white'
-            : 'bg-transparent text-white'
-      } ${isActive || isPreviewed ? 'flex' : 'hidden'} ${useChromeTopInset ? 'pt-[var(--chrome-top-height,72px)]' : ''}`}
+        isYtTheme ? 'bg-[#0f0f0f] text-[#f1f1f1]' : 'bg-transparent text-white'
+      } ${isActive ? 'flex' : 'hidden'} ${useChromeTopInset ? 'pt-[var(--chrome-top-height,72px)]' : ''}`}
     >
       {/* Header: Authentic YouTube masthead or frosted Syrtis header */}
       <div

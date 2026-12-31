@@ -1,4 +1,4 @@
-import { type CSSProperties, type MutableRefObject, useCallback, useEffect, useRef } from 'react';
+import { type MutableRefObject, useCallback, useEffect, useRef } from 'react';
 
 export interface VBrowserPlusHandle {
   navigate: (tabId: string, url: string) => void;
@@ -13,8 +13,6 @@ export interface VBrowserPlusHandle {
 
 interface VBrowserPlusViewportProps {
   isVisible: boolean;
-  previewTabId?: string | null;
-  previewStyle?: CSSProperties;
   activeTabId: string;
   proxyOrigin: string;
   frameToken: string;
@@ -40,8 +38,6 @@ interface VBrowserPlusViewportProps {
 
 export function VBrowserPlusViewport({
   isVisible,
-  previewTabId = null,
-  previewStyle,
   activeTabId,
   proxyOrigin,
   frameToken,
@@ -233,26 +229,13 @@ export function VBrowserPlusViewport({
     initialCtxRef.current.token
   )}`;
 
-  useEffect(() => {
-    if (!hostBootedRef.current) return;
-    postToProxyHost({
-      type: 'VBP_PREVIEW_TAB',
-      tabId: !isVisible && previewTabId ? previewTabId : null,
-    });
-  }, [isVisible, postToProxyHost, previewTabId]);
-
-  const showAsPreview = !isVisible && Boolean(previewTabId && previewStyle);
-
   return (
     <iframe
       ref={iframeRef}
       src={frameSrc}
       title="SyrScram Isolated Proxy Viewport"
       referrerPolicy="no-referrer"
-      style={showAsPreview ? previewStyle : undefined}
-      className={`h-full w-full flex-1 border-0 bg-neutral-950 ${
-        isVisible || showAsPreview ? 'block' : 'hidden'
-      }`}
+      className={`h-full w-full flex-1 border-0 bg-neutral-950 ${isVisible ? 'block' : 'hidden'}`}
     />
   );
 }
