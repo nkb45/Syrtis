@@ -13,6 +13,7 @@ import {
   isTopLevelWindow,
   launchAboutBlankCloak,
   loadAboutBlankConfig,
+  resolveAboutBlankAutoLaunchPath,
   saveAboutBlankConfig,
   validateOptionalHttpUrl,
 } from '../core/aboutBlankCloaker';
@@ -185,7 +186,7 @@ export function AboutBlankCloaker() {
     if (autoAttemptedRef.current) return;
     autoAttemptedRef.current = true;
     if (!isTopLevelWindow()) return;
-    const result = launchAboutBlankCloak(config, '/aboutblank');
+    const result = launchAboutBlankCloak(config, resolveAboutBlankAutoLaunchPath(config));
     if (!result.ok && result.reason === 'popup_blocked') {
       setStatusTone('error');
       setStatusMessage(t.autoBlocked);

@@ -25,6 +25,12 @@ export function isAboutBlankPath(pathname: string): boolean {
   return normalized === '/aboutblank';
 }
 
+export function resolveAboutBlankAutoLaunchPath(
+  config: Pick<AboutBlankConfig, 'autoLaunch'>
+): '/' | '/aboutblank' {
+  return config.autoLaunch ? '/' : '/aboutblank';
+}
+
 export function normalizeSameOriginPath(rawPath: string | undefined): string {
   const trimmed = (rawPath ?? '/').trim();
   if (!trimmed || !trimmed.startsWith('/') || trimmed.startsWith('//')) {

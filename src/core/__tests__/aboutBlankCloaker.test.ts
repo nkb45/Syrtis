@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   isAboutBlankPath,
   normalizeSameOriginPath,
+  resolveAboutBlankAutoLaunchPath,
   validateOptionalHttpUrl,
 } from '../aboutBlankCloaker.ts';
 
@@ -35,4 +36,9 @@ test('normalizeSameOriginPath accepts safe relative paths and rejects external r
   assert.equal(normalizeSameOriginPath('//evil.example/path'), '/');
   assert.equal(normalizeSameOriginPath('https://evil.example/path'), '/');
   assert.equal(normalizeSameOriginPath('javascript:alert(1)'), '/');
+});
+
+test('resolveAboutBlankAutoLaunchPath opens home when autoLaunch is enabled and launcher otherwise', () => {
+  assert.equal(resolveAboutBlankAutoLaunchPath({ autoLaunch: true }), '/');
+  assert.equal(resolveAboutBlankAutoLaunchPath({ autoLaunch: false }), '/aboutblank');
 });
