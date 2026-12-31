@@ -1188,6 +1188,7 @@ export default function App() {
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
+      if (browser.tabs.length <= 1) return;
       closeOrReleaseHeadlessTab(tabId);
       vbpCommandRef.current?.closeTab(tabId);
       browser.closeTab(tabId);

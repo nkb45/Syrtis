@@ -33,7 +33,7 @@ const BASE_MODE_OPTIONS: Array<{ id: AppMode; label: string; dotClass: string }>
 const IFRAME_MODE_OPTION: { id: AppMode; label: string; dotClass: string } = {
   id: 'iframe',
   label: 'Iframe',
-  dotClass: 'bg-amber-300/90',
+  dotClass: 'bg-red-400/90',
 };
 
 interface SettingsPopoverProps {

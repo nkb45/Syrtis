@@ -25,6 +25,42 @@ export function isAboutBlankPath(pathname: string): boolean {
   return normalized === '/aboutblank';
 }
 
+export function normalizeSameOriginPath(rawPath: string | undefined): string {
+  const trimmed = (rawPath ?? '/').trim();
+  if (!trimmed || !trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return '/';
+  }
+  try {
+    const parsed = new URL(trimmed, 'https://syrtis.local');
+    if (parsed.origin !== 'https://syrtis.local') {
+      return '/';
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return '/';
+  }
+}
+
+export function isTopLevelWindow(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self === window.top;
+  } catch {
+    return false;
+  }
+}
+
+export function isInsideAboutBlankWindow(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      window.self !== window.top &&
+      window.top?.location.href === 'about:blank'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function validateOptionalHttpUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -72,12 +108,16 @@ export function saveAboutBlankConfig(config: AboutBlankConfig): void {
   }
 }
 
-export function launchAboutBlankCloak(config: AboutBlankConfig): LaunchResult {
+export function launchAboutBlankCloak(
+  config: AboutBlankConfig,
+  targetPath: string = '/'
+): LaunchResult {
   const validatedRedirect = validateOptionalHttpUrl(config.redirectUrl);
   if (validatedRedirect === null) {
     return { ok: false, reason: 'invalid_redirect' };
   }
   const validatedFavicon = validateOptionalHttpUrl(config.faviconUrl) ?? '';
+  const safePath = normalizeSameOriginPath(targetPath);
 
   const popup = window.open('about:blank', '_blank');
   if (!popup) {
@@ -118,7 +158,7 @@ export function launchAboutBlankCloak(config: AboutBlankConfig): LaunchResult {
     body.style.width = '100vw';
 
     const iframe = doc.createElement('iframe');
-    iframe.src = `${window.location.origin}/`;
+    iframe.src = `${window.location.origin}${safePath}`;
     iframe.title = config.title.trim() || 'Syrtis';
     iframe.setAttribute(
       'allow',

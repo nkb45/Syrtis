@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type AboutBlankConfig,
   DEFAULT_ABOUT_BLANK_CONFIG,
+  isTopLevelWindow,
   launchAboutBlankCloak,
   loadAboutBlankConfig,
   saveAboutBlankConfig,
@@ -183,9 +184,8 @@ export function AboutBlankCloaker() {
   useEffect(() => {
     if (autoAttemptedRef.current) return;
     autoAttemptedRef.current = true;
-    if (!config.autoLaunch) return;
-    if (window.self !== window.top) return;
-    const result = launchAboutBlankCloak(config);
+    if (!isTopLevelWindow()) return;
+    const result = launchAboutBlankCloak(config, '/aboutblank');
     if (!result.ok && result.reason === 'popup_blocked') {
       setStatusTone('error');
       setStatusMessage(t.autoBlocked);

@@ -1,11 +1,16 @@
 import { ArrowUpRight, Check, Compass, Play, RotateCcw, Search, ShieldAlert } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type SearchProvider,
   useDefaultProxyMode,
   useIframeModeEnabled,
   useSearchProvider,
 } from '../core/appPrefs';
+import {
+  isTopLevelWindow,
+  launchAboutBlankCloak,
+  loadAboutBlankConfig,
+} from '../core/aboutBlankCloaker';
 import {
   bindingFromKeyboardEvent,
   DEFAULT_PANIC_CONFIG,
@@ -103,7 +108,7 @@ const DEFAULT_MODE_OPTIONS: Array<{ id: ProxyMode; label: string; dotClass: stri
   { id: 'browser_plus', label: 'SyrScram', dotClass: 'bg-violet-300/90' },
   { id: 'headless', label: 'Headless', dotClass: 'bg-emerald-300/90' },
   { id: 'html', label: 'HTML', dotClass: 'bg-white/90' },
-  { id: 'iframe', label: 'Iframe', dotClass: 'bg-amber-300/90' },
+  { id: 'iframe', label: 'Iframe', dotClass: 'bg-red-400/90' },
 ];
 
 export function SettingsPage() {
@@ -120,6 +125,27 @@ export function SettingsPage() {
   const [urlDraft, setUrlDraft] = useState<string>(() => loadPanicConfig().redirectUrl);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [cloakBlocked, setCloakBlocked] = useState(false);
+  const cloakAttemptedRef = useRef(false);
+
+  useEffect(() => {
+    if (cloakAttemptedRef.current) return;
+    cloakAttemptedRef.current = true;
+    if (!isTopLevelWindow()) return;
+    const result = launchAboutBlankCloak(loadAboutBlankConfig(), '/settings');
+    if (!result.ok && result.reason === 'popup_blocked') {
+      setCloakBlocked(true);
+    }
+  }, []);
+
+  const handleOpenSettingsCloaked = useCallback(() => {
+    const result = launchAboutBlankCloak(loadAboutBlankConfig(), '/settings');
+    if (result.ok) {
+      setCloakBlocked(false);
+    } else if (result.reason === 'popup_blocked') {
+      setCloakBlocked(true);
+    }
+  }, []);
 
   const wallpaper = useMemo(() => {
     const all = [...HOME_WALLPAPERS, ...loadCustomWallpapers()];
@@ -293,6 +319,23 @@ export function SettingsPage() {
             </button>
           </div>
         </div>
+
+        {cloakBlocked && (
+          <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.05] px-5 py-2.5 text-[10.5px] text-white/80">
+            <span className="leading-snug">
+              {isJa
+                ? 'ポップアップがブロックされたため通常表示しています。'
+                : 'Popup blocked — showing settings normally.'}
+            </span>
+            <button
+              type="button"
+              onClick={handleOpenSettingsCloaked}
+              className="shrink-0 cursor-pointer rounded-md border border-white/[0.16] bg-white/[0.12] px-2.5 py-1 text-[10px] font-medium text-white hover:bg-white/[0.2]"
+            >
+              {isJa ? 'about:blank で開く' : 'Open in about:blank'}
+            </button>
+          </div>
+        )}
 
         <div className="space-y-3.5 px-5 py-4.5">
           <p className="text-[11.5px] leading-relaxed text-white/70">{t.description}</p>

@@ -1,6 +1,11 @@
-import { Activity, Camera, Film, Gauge, RefreshCw, X } from 'lucide-react';
+import { Activity, Camera, EyeOff, Film, Gauge, RefreshCw, Settings, X } from 'lucide-react';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  isInsideAboutBlankWindow,
+  launchAboutBlankCloak,
+  loadAboutBlankConfig,
+} from '../core/aboutBlankCloaker';
 import { useUiLang } from '../core/uiLang';
 
 interface HomeHelpDialogProps {
@@ -74,6 +79,22 @@ export function HomeHelpDialog({ open, panicShortcutLabel, onClose }: HomeHelpDi
   if (!open) return null;
 
   const isJa = lang === 'ja';
+
+  const handleOpenCloaked = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    targetPath: '/aboutblank' | '/settings'
+  ) => {
+    if (isInsideAboutBlankWindow()) {
+      return;
+    }
+    event.preventDefault();
+    const result = launchAboutBlankCloak(loadAboutBlankConfig(), targetPath);
+    if (result.ok) {
+      onClose();
+      return;
+    }
+    window.location.assign(targetPath);
+  };
 
   return createPortal(
     <div
@@ -231,10 +252,32 @@ export function HomeHelpDialog({ open, panicShortcutLabel, onClose }: HomeHelpDi
                 ? 'セキュリティのため無効化しています（ログイン維持不可）。'
                 : 'Disabled for security (signed-in sessions are not kept).'}
             </p>
-            <p className="pt-1 font-mono text-[10px] text-white/55">
-              Shift+Enter HTML · Ctrl+T {isJa ? '新規' : 'New'} · Ctrl+W {isJa ? '閉じる' : 'Close'} · Ctrl+R {isJa ? '再読込' : 'Reload'}
-              {panicShortcutLabel ? ` · ${panicShortcutLabel} ${isJa ? 'パニック' : 'Panic'}` : ''}
-            </p>
+            <div className="flex items-end justify-between gap-3 pt-1">
+              <p className="font-mono text-[10px] text-white/55">
+                Shift+Enter HTML · Ctrl+T {isJa ? '新規' : 'New'} · Ctrl+W {isJa ? '閉じる' : 'Close'} · Ctrl+R {isJa ? '再読込' : 'Reload'}
+                {panicShortcutLabel ? ` · ${panicShortcutLabel} ${isJa ? 'パニック' : 'Panic'}` : ''}
+              </p>
+              <div className="flex shrink-0 items-center gap-1">
+                <a
+                  href="/aboutblank"
+                  onClick={(e) => handleOpenCloaked(e, '/aboutblank')}
+                  aria-label={isJa ? 'about:blank クローキングを開く' : 'Open about:blank cloaking'}
+                  title={isJa ? 'about:blank クローキング (/aboutblank)' : 'about:blank cloaking (/aboutblank)'}
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-white/50 transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70"
+                >
+                  <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+                <a
+                  href="/settings"
+                  onClick={(e) => handleOpenCloaked(e, '/settings')}
+                  aria-label={isJa ? '設定を開く' : 'Open settings'}
+                  title={isJa ? '設定 (/settings)' : 'Settings (/settings)'}
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-white/50 transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70"
+                >
+                  <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </div>
+            </div>
           </div>
         </div>
       </div>

@@ -63,6 +63,11 @@ test('tabsReducer manages tab creation, navigation stack, back/forward state, an
   state = tabsReducer(state, { type: 'CLOSE_TAB', id: 't2', fallbackId: 't3' });
   assert.equal(state.tabs.length, 1);
   assert.equal(state.activeTabId, 't1');
+
+  const unchanged = tabsReducer(state, { type: 'CLOSE_TAB', id: 't1', fallbackId: 't4' });
+  assert.equal(unchanged.tabs.length, 1);
+  assert.equal(unchanged.activeTabId, 't1');
+  assert.equal(unchanged, state);
 });
 
 test('tabsReducer supports unified proxy mode switching, URL display updates, and home reset', () => {

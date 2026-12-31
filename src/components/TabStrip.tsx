@@ -190,9 +190,9 @@ function getTabModeIndicator(
   }
   if (proxyMode === 'iframe') {
     return {
-      dotClass: 'bg-amber-300/90',
-      iconClass: 'text-amber-300/90',
-      ringClass: 'border-t-amber-200',
+      dotClass: 'bg-red-400/90',
+      iconClass: 'text-red-400/90',
+      ringClass: 'border-t-red-300',
       label: 'Iframe',
     };
   }
@@ -507,21 +507,23 @@ export function TabStrip({
               >
                 {tab.title}
               </button>
-              <button
-                type="button"
-                tabIndex={isExiting ? -1 : undefined}
-                disabled={isExiting}
-                onClick={() => {
-                  clearHover();
-                  onCloseTab(tab.id);
-                }}
-                aria-label={isJa ? `タブを閉じる: ${tab.title}` : `Close tab ${tab.title}`}
-                className={`ml-1.5 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-md text-white/50 hover:bg-white/15 hover:text-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60 ${
-                  isActive ? 'opacity-90' : 'opacity-50 group-hover:opacity-100'
-                }`}
-              >
-                <X className="h-[10px] w-[10px]" />
-              </button>
+              {(tabs.length > 1 || isExiting) && (
+                <button
+                  type="button"
+                  tabIndex={isExiting ? -1 : undefined}
+                  disabled={isExiting}
+                  onClick={() => {
+                    clearHover();
+                    onCloseTab(tab.id);
+                  }}
+                  aria-label={isJa ? `タブを閉じる: ${tab.title}` : `Close tab ${tab.title}`}
+                  className={`ml-1.5 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-md text-white/50 hover:bg-white/15 hover:text-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60 ${
+                    isActive ? 'opacity-90' : 'opacity-50 group-hover:opacity-100'
+                  }`}
+                >
+                  <X className="h-[10px] w-[10px]" />
+                </button>
+              )}
             </div>
           );
         })}

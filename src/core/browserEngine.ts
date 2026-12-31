@@ -93,8 +93,7 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
 
     case 'CLOSE_TAB': {
       if (state.tabs.length <= 1) {
-        const fresh = createEmptyTab(action.fallbackId);
-        return { tabs: [fresh], activeTabId: fresh.id };
+        return state;
       }
       const idx = state.tabs.findIndex((t) => t.id === action.id);
       const remaining = state.tabs.filter((t) => t.id !== action.id);
@@ -843,6 +842,9 @@ export function useHorizonBrowser(options: UseHorizonBrowserOptions = {}) {
 
   const closeTab = useCallback(
     (id: string) => {
+      if (tabsState.tabs.length <= 1) {
+        return;
+      }
       const fallbackId = generateTabId();
       dispatch({ type: 'CLOSE_TAB', id, fallbackId });
       const remaining = tabsState.tabs.filter((t) => t.id !== id);
