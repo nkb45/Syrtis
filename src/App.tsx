@@ -4,6 +4,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProxyViewport } from './components/ProxyViewport';
 import { SideDrawer } from './components/SideDrawer';
 import { TabStrip, type TabPreviewMeta } from './components/TabStrip';
+import type { LiveTabPreviewState } from './core/tabPreview';
 import { CRYPTO_BRIDGE_NAME, STATE_BRIDGE_NAME } from './core/bridgeTransport';
 import { loadSavedTranslucentChrome, saveTranslucentChrome } from './core/chromePrefs';
 import {
@@ -541,6 +542,7 @@ export default function App() {
   const [searchReloadKeys, setSearchReloadKeys] = useState<Record<string, number>>({});
   const [youtubeReloadKeys, setYoutubeReloadKeys] = useState<Record<string, number>>({});
   const [tabPreviews, setTabPreviews] = useState<Record<string, TabPreviewMeta>>({});
+  const [liveTabPreview, setLiveTabPreview] = useState<LiveTabPreviewState | null>(null);
 
   const openBuiltInYouTube = useCallback(
     (
@@ -1188,6 +1190,7 @@ export default function App() {
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
+      if (browser.tabs.length <= 1) return;
       closeOrReleaseHeadlessTab(tabId);
       vbpCommandRef.current?.closeTab(tabId);
       browser.closeTab(tabId);
@@ -1976,7 +1979,9 @@ export default function App() {
               isHome={isHome}
               isSolidChrome={isSolidChrome}
               activeWallpaperThumb={activeWallpaper.thumbSrc}
+              activeWallpaperSrc={activeWallpaper.src}
               tabPreviews={tabPreviews}
+              onHoverTabPreviewChange={setLiveTabPreview}
               onSelectTab={handleSelectTab}
               onCreateTab={() => browser.createNewTab()}
               onCloseTab={handleCloseTab}
@@ -2107,6 +2112,7 @@ export default function App() {
             panicShortcutLabel={panicConfig.enabled ? formatPanicBinding(panicConfig.binding) : null}
             onCheckPanicKey={checkAndTriggerPanicKey}
             iframeModeEnabled={iframeModeEnabled}
+            livePreview={liveTabPreview}
           />
           <SideDrawer
             isOpen={isDrawerOpen}

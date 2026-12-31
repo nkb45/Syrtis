@@ -10,6 +10,10 @@ import {
   ResponseTooLargeError,
 } from '../security/ssrfFetcher.ts';
 import { validateTargetUrl } from '../security/urlValidator.ts';
+import {
+  normalizeContentEncoding,
+  parseAcceptedEncodings,
+} from '../utils/httpCompression.ts';
 import { logger } from '../utils/logger.ts';
 import { proxyDiagnostics } from '../utils/proxyDiagnostics.ts';
 import { rewriteBrowserHtmlDocument } from './browserHtmlRewriter.ts';
@@ -69,6 +73,7 @@ export type BrowserAssetStreamResult =
       headers: Record<string, string>;
       cacheControl?: string;
       decompressed: boolean;
+      contentEncoding?: string;
       abort: () => void;
     };
 
@@ -94,6 +99,7 @@ export interface BrowserApiStreamRequest {
   method: string;
   headers?: Record<string, string>;
   body?: Buffer;
+  clientAcceptEncoding?: string | string[];
   signal?: AbortSignal;
 }
 
@@ -105,6 +111,7 @@ export interface BrowserApiStreamResult {
   headers: Record<string, string>;
   stream: NodeJS.ReadableStream;
   decompressed: boolean;
+  contentEncoding?: string;
   abort: () => void;
 }
 
@@ -492,6 +499,7 @@ export async function handleBrowserPageRequest(params: {
         tabId: params.tabId,
         proxyOrigin: params.proxyOrigin,
         encryptTargetUrl: (nextUrl) => browserSessionStore.encryptUrlForSession(session, nextUrl),
+        externalShim: true,
       });
 
       proxyDiagnostics.record({
@@ -626,6 +634,7 @@ export async function handleBrowserAssetStreamRequest(params: {
   rangeHeader?: string;
   ifNoneMatch?: string;
   ifModifiedSince?: string;
+  clientAcceptEncoding?: string | string[];
   signal?: AbortSignal;
 }): Promise<BrowserAssetStreamResult> {
   const session = requireSession(params.sessionId);
@@ -639,6 +648,7 @@ export async function handleBrowserAssetStreamByTargetUrl(params: {
   rangeHeader?: string;
   ifNoneMatch?: string;
   ifModifiedSince?: string;
+  clientAcceptEncoding?: string | string[];
   signal?: AbortSignal;
 }): Promise<BrowserAssetStreamResult> {
   const session = requireSession(params.sessionId);
@@ -653,6 +663,7 @@ async function executeBrowserAssetStream(
     rangeHeader?: string;
     ifNoneMatch?: string;
     ifModifiedSince?: string;
+    clientAcceptEncoding?: string | string[];
     signal?: AbortSignal;
   }
 ): Promise<BrowserAssetStreamResult> {
@@ -820,6 +831,7 @@ async function executeBrowserAssetStream(
   };
 
   try {
+    const acceptedEncodings = parseAcceptedEncodings(params.clientAcceptEncoding);
     const upstream = await fetchStreamWithSsrfGuard(targetUrl, {
       timeoutMs: config.proxyTimeoutMs,
       maxBytes: params.rangeHeader ? config.streamMaxBytes : config.maxAssetBytes,
@@ -828,6 +840,25 @@ async function executeBrowserAssetStream(
       headers: reqHeaders,
       cookieJar: session.cookieJar,
       signal: params.signal,
+      canPreserveEncoding: ({ contentType, contentEncoding, contentLength, statusCode }) => {
+        if (statusCode === 204 || statusCode === 205 || statusCode === 304) return false;
+        const normalizedEnc = normalizeContentEncoding(contentEncoding);
+        if (!normalizedEnc || !acceptedEncodings.has(normalizedEnc)) return false;
+        const resMime = contentType.split(';')[0].trim().toLowerCase();
+        // Must decode responses that require HTML blocking, CSS rewriting, SVG sanitizing, or small JS AST rewriting
+        if (
+          resMime === 'text/html' ||
+          resMime === 'application/xhtml+xml' ||
+          resMime === 'text/css' ||
+          resMime === 'image/svg+xml'
+        ) {
+          return false;
+        }
+        if (JS_MIME_TYPES.has(resMime) && contentLength <= config.jsRewriteMaxBytes) {
+          return false;
+        }
+        return true;
+      },
     });
 
     const mime = upstream.contentType.split(';')[0].trim().toLowerCase();
@@ -1088,10 +1119,11 @@ async function executeBrowserAssetStream(
     }
 
     // Stream everything else (WebP/AVIF/PNG/JPEG, WOFF2/TTF/OTF, MP4/WebM, PDF, large JS)
-    // Tap small public static binary/font/image streams <= 1MB so repeat loads hit cache in 0ms
+    // Tap small public static binary/font/image streams <= 1MB only when uncompressed so cache stores raw bytes
     const shouldCollectForCache =
       cacheInfo.cacheable &&
       !params.rangeHeader &&
+      !upstream.contentEncoding &&
       (declaredLength === 0 || declaredLength <= STATIC_CACHE_MAX_ENTRY_BYTES);
     let cacheChunks: Buffer[] | null = shouldCollectForCache ? [] : null;
     let cacheCollectedBytes = 0;
@@ -1157,6 +1189,7 @@ async function executeBrowserAssetStream(
       headers: filterSafeResponseHeaders(upstream.headers),
       cacheControl: cacheInfo.cacheable && !params.rangeHeader ? 'private, max-age=120' : undefined,
       decompressed: upstream.decompressed,
+      contentEncoding: upstream.contentEncoding,
       abort: () => {
         upstream.abort();
         finishStream(false);
@@ -1384,6 +1417,7 @@ export async function handleBrowserApiStreamRequest(
   };
 
   try {
+    const acceptedEncodings = parseAcceptedEncodings(req.clientAcceptEncoding);
     const upstream = await fetchStreamWithSsrfGuard(validated.toString(), {
       timeoutMs: config.proxyTimeoutMs,
       maxBytes: config.streamMaxBytes,
@@ -1394,6 +1428,11 @@ export async function handleBrowserApiStreamRequest(
       body: method === 'GET' || method === 'HEAD' ? undefined : req.body,
       cookieJar: session.cookieJar,
       signal: req.signal,
+      canPreserveEncoding: ({ contentEncoding, statusCode }) => {
+        if (statusCode === 204 || statusCode === 205 || statusCode === 304) return false;
+        const normalizedEnc = normalizeContentEncoding(contentEncoding);
+        return Boolean(normalizedEnc && acceptedEncodings.has(normalizedEnc));
+      },
     });
 
     proxyDiagnostics.incStream();
@@ -1430,6 +1469,7 @@ export async function handleBrowserApiStreamRequest(
       headers: filterSafeResponseHeaders(upstream.headers),
       stream: upstream.stream,
       decompressed: upstream.decompressed,
+      contentEncoding: upstream.contentEncoding,
       abort: () => {
         upstream.abort();
         finish();

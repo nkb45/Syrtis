@@ -8,7 +8,7 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   fetchSearxngResults,
   type SearchEngineMode,
@@ -23,6 +23,8 @@ interface SearchResultsViewportProps {
   parsedSearch: ParsedSearchUrl;
   mode: ProxyMode;
   isActive: boolean;
+  isPreviewed?: boolean;
+  previewStyle?: CSSProperties;
   useChromeTopInset?: boolean;
   reloadKey: number;
   onSearchNavigate: (searchUrl: string) => void;
@@ -54,6 +56,8 @@ function formatPublishedDate(raw: string | null, uiLang: UiLang): string | null 
 export function SearchResultsViewport({
   parsedSearch,
   isActive,
+  isPreviewed = false,
+  previewStyle,
   useChromeTopInset = true,
   reloadKey,
   onSearchNavigate,
@@ -140,8 +144,9 @@ export function SearchResultsViewport({
   return (
     <div
       ref={scrollContainerRef}
-      className={`h-full w-full flex-1 overflow-y-auto bg-neutral-950/38 text-white backdrop-blur-xl backdrop-saturate-150 ${
-        isActive ? 'block' : 'hidden'
+      style={!isActive && isPreviewed ? previewStyle : undefined}
+      className={`h-full w-full flex-1 overflow-y-auto text-white backdrop-blur-xl backdrop-saturate-150 ${
+        !isActive && isPreviewed ? 'block bg-neutral-950/94' : isActive ? 'block bg-neutral-950/38' : 'hidden bg-neutral-950/38'
       }`}
     >
       <div

@@ -9,7 +9,8 @@ import { promisify } from 'node:util';
 import express, { Router } from 'express';
 import { type AppConfig, config as defaultConfig } from '../config.ts';
 import { assertPublicIp } from '../security/ipGuard.ts';
-import { fetchWithSsrfGuard } from '../security/ssrfFetcher.ts';
+import { fetchWithSsrfGuard, resolveAndValidateAllDns } from '../security/ssrfFetcher.ts';
+import { sendJsonMaybeCompressed } from '../utils/httpCompression.ts';
 import { logger } from '../utils/logger.ts';
 import { extractRequestHost, isProxyOriginRequest } from '../vbrowserPlus/originHelper.ts';
 import { SlidingWindowRateLimiter } from '../vbrowserPlus/wispAuth.ts';
@@ -332,6 +333,14 @@ async function defaultDnsLookupAll(
   return records.map((r) => ({ address: r.address, family: r.family }));
 }
 
+const youtubeMediaHttpsAgent = new https.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 15_000,
+  maxSockets: 64,
+  maxFreeSockets: 16,
+  scheduling: 'lifo',
+});
+
 function normalizeTrustedInstanceOrigin(raw: string | undefined): string | null {
   if (!raw || !raw.trim()) return null;
   try {
@@ -391,14 +400,23 @@ export async function validateStreamUrl(
     throw new Error('Stream host is not an allowed YouTube media host.');
   }
 
-  const records = await lookupFn(host);
-  if (!Array.isArray(records) || records.length === 0) {
-    throw new Error('Unable to resolve stream host.');
+  let first: { address: string; family: number };
+  if (lookupFn === defaultDnsLookupAll) {
+    const targets = await resolveAndValidateAllDns(host);
+    if (targets.length === 0) {
+      throw new Error('Unable to resolve stream host.');
+    }
+    first = targets[0];
+  } else {
+    const records = await lookupFn(host);
+    if (!Array.isArray(records) || records.length === 0) {
+      throw new Error('Unable to resolve stream host.');
+    }
+    for (const record of records) {
+      assertPublicIp(record.address);
+    }
+    first = records[0];
   }
-  for (const record of records) {
-    assertPublicIp(record.address);
-  }
-  const first = records[0];
   return {
     url: parsed,
     host,
@@ -984,10 +1002,12 @@ export async function defaultStreamFetcher(
       options.lookupFn
     );
 
+    const useKeepAlive = !options.lookupFn;
     const headers: Record<string, string> = {
       Accept: '*/*',
       Host: validated.host,
       'User-Agent': 'Mozilla/5.0',
+      Connection: useKeepAlive ? 'keep-alive' : 'close',
     };
     if (options.rangeHeader && VALID_RANGE_HEADER_RE.test(options.rangeHeader)) {
       headers.Range = options.rangeHeader;
@@ -1012,6 +1032,7 @@ export async function defaultStreamFetcher(
           path: `${validated.url.pathname}${validated.url.search}`,
           method: 'GET',
           headers,
+          agent: useKeepAlive ? youtubeMediaHttpsAgent : false,
           servername: validated.host,
           timeout: STREAM_CONNECT_TIMEOUT_MS,
           lookup: (_hostname, opts, cb) => {
@@ -1759,7 +1780,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
             { id: 'live', label: region === 'JP' ? 'ライブ' : 'Live', count: 0 },
             { id: 'news', label: region === 'JP' ? 'ニュース' : 'News', count: 0 },
           ];
-          res.json({
+          await sendJsonMaybeCompressed(req, res, {
             ok: true,
             source: 'invidious_trending',
             upstreamSource: 'invidious_trending',
@@ -1799,7 +1820,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
 
     try {
       const payload = await ytJs.getTrending({ region, category, page, limit });
-      res.json(payload);
+      await sendJsonMaybeCompressed(req, res, payload);
     } catch (err) {
       logger.warn('youtube.trending_failed', { region, category });
       sendYtJsError(res, err, {
@@ -1829,7 +1850,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
     const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
     try {
       const payload = await ytJs.getSuggestions({ query, region });
-      res.json(payload);
+      await sendJsonMaybeCompressed(req, res, payload);
     } catch {
       logger.warn('youtube.suggestions_failed', { queryLength: query.length });
       res.json({ ok: true, query, suggestions: [] });
@@ -1858,7 +1879,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
     const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
     try {
       const payload = await ytJs.getChannel(rawId, region);
-      res.json(payload);
+      await sendJsonMaybeCompressed(req, res, payload);
     } catch (err) {
       logger.warn('youtube.channel_failed', { channelId: rawId });
       sendYtJsError(res, err, { channel: null });
@@ -1911,7 +1932,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
 
     try {
       const payload = await ytJs.getChannelVideos({ channelId, tab, sort, page, region });
-      res.json(payload);
+      await sendJsonMaybeCompressed(req, res, payload);
     } catch (err) {
       logger.warn('youtube.channel_videos_failed', { channelId, tab, page });
       sendYtJsError(res, err, { channelId, tab, sort, page, hasMore: false, items: [] });
@@ -1950,7 +1971,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
 
     try {
       const payload = await ytJs.getChannelPlaylists({ channelId, page, region });
-      res.json(payload);
+      await sendJsonMaybeCompressed(req, res, payload);
     } catch (err) {
       logger.warn('youtube.channel_playlists_failed', { channelId, page });
       sendYtJsError(res, err, { channelId, page, hasMore: false, items: [] });
@@ -1987,7 +2008,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
     const region = normalizeRegion(req.query.region, appConfig.youtubeJsDefaultRegion);
     try {
       const payload = await ytJs.getRelated(videoId, region);
-      res.json(payload);
+      await sendJsonMaybeCompressed(req, res, payload);
     } catch (err) {
       logger.warn('youtube.related_failed', { videoId });
       sendYtJsError(res, err, {
@@ -2040,7 +2061,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
 
     try {
       const payload = await ytJs.getPlaylist({ playlistId, page, region });
-      res.json(payload);
+      await sendJsonMaybeCompressed(req, res, payload);
     } catch (err) {
       logger.warn('youtube.playlist_failed', { playlistId, page });
       sendYtJsError(res, err, { playlist: null, page, hasMore: false, items: [] });
@@ -2119,7 +2140,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
         page,
         region,
       });
-      res.json({
+      await sendJsonMaybeCompressed(req, res, {
         ...result,
         items: result.videos.map(syrtisVideoToSummary),
         nextPageToken: null,
@@ -2156,7 +2177,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
 
     const cached = getCached(videoCache, rawId);
     if (cached) {
-      res.json({ ok: true, video: cached });
+      await sendJsonMaybeCompressed(req, res, { ok: true, video: cached });
       return;
     }
 
@@ -2178,7 +2199,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
         const hasPlaceholderChannel = !detail.channelTitle || detail.channelTitle === 'YouTube';
         if (!hasPlaceholderTitle && !hasPlaceholderChannel) {
           setCached(videoCache, rawId, detail, VIDEO_CACHE_TTL_MS);
-          res.json({ ok: true, video: detail });
+          await sendJsonMaybeCompressed(req, res, { ok: true, video: detail });
           return;
         }
         partialDetail = detail;
@@ -2213,7 +2234,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
               }
             : media.metadata;
           setCached(videoCache, rawId, merged, VIDEO_CACHE_TTL_MS);
-          res.json({ ok: true, video: merged });
+          await sendJsonMaybeCompressed(req, res, { ok: true, video: merged });
           return;
         }
       } catch (err) {
@@ -2226,7 +2247,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
 
     if (partialDetail) {
       setCached(videoCache, rawId, partialDetail, VIDEO_CACHE_TTL_MS);
-      res.json({ ok: true, video: partialDetail });
+      await sendJsonMaybeCompressed(req, res, { ok: true, video: partialDetail });
       return;
     }
 
@@ -2330,7 +2351,7 @@ export function createYouTubeRouter(deps: YouTubeRouterDeps = {}): Router {
 
       const defaultQuality = pickDefaultQuality(media.candidates);
       // Strictly omit raw upstream stream URLs and instance origins from API responses.
-      res.json({
+      await sendJsonMaybeCompressed(req, res, {
         ok: true,
         available: true,
         source: 'invidious',

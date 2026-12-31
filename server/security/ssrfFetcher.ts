@@ -33,6 +33,13 @@ export interface SsrfFetchOptions {
   referer?: string;
   /** Keep upstream Content-Encoding untouched only when explicitly requested */
   preserveEncoding?: boolean;
+  /** Optional predicate to keep upstream Content-Encoding untouched based on response metadata */
+  canPreserveEncoding?: (info: {
+    contentType: string;
+    contentEncoding: string;
+    contentLength: number;
+    statusCode: number;
+  }) => boolean;
   /** Disable idle socket timeout (for SSE streams) while keeping connect/header timeout */
   isStreamingEvent?: boolean;
 }
@@ -56,6 +63,8 @@ export interface SsrfStreamResponse {
   stream: NodeJS.ReadableStream;
   /** Whether Content-Encoding was decoded (so callers should omit Content-Encoding/Content-Length) */
   decompressed: boolean;
+  /** Preserved upstream Content-Encoding when decompressed is false and encoding was kept intact */
+  contentEncoding?: string;
   /** Immediately aborts the upstream socket and destroys the stream */
   abort: () => void;
 }
@@ -838,19 +847,35 @@ export async function fetchStreamWithSsrfGuard(
   }
 
   const contentLengthHeader = headers['content-length'];
+  const declaredContentLength = contentLengthHeader
+    ? Number.parseInt(contentLengthHeader, 10)
+    : 0;
   if (contentLengthHeader && !options.isStreamingEvent) {
-    const declared = Number.parseInt(contentLengthHeader, 10);
-    if (Number.isFinite(declared) && declared > options.maxBytes) {
+    if (Number.isFinite(declaredContentLength) && declaredContentLength > options.maxBytes) {
       res.destroy();
       req.destroy();
-      throw new ResponseTooLargeError(`Declared Content-Length ${declared} exceeds limit`);
+      throw new ResponseTooLargeError(`Declared Content-Length ${declaredContentLength} exceeds limit`);
     }
   }
+
+  const rawEncoding = (headers['content-encoding'] || '').toLowerCase().trim();
+  const hasUpstreamEncoding = Boolean(rawEncoding && rawEncoding !== 'identity');
+  const shouldPreserveEncoding =
+    Boolean(options.preserveEncoding) ||
+    Boolean(
+      hasUpstreamEncoding &&
+        options.canPreserveEncoding?.({
+          contentType,
+          contentEncoding: rawEncoding,
+          contentLength: Number.isFinite(declaredContentLength) ? declaredContentLength : 0,
+          statusCode,
+        })
+    );
 
   const { stream, decompressed, cleanup } = createDecompressedStream(
     res,
     options.maxBytes,
-    Boolean(options.preserveEncoding)
+    shouldPreserveEncoding
   );
 
   let streamEnded = false;
@@ -877,6 +902,7 @@ export async function fetchStreamWithSsrfGuard(
     headers,
     stream,
     decompressed,
+    contentEncoding: !decompressed && hasUpstreamEncoding && shouldPreserveEncoding ? rawEncoding : undefined,
     abort,
   };
 }

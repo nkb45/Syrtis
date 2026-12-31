@@ -26,7 +26,7 @@ export function isCompressibleContentType(contentType: string): boolean {
 
 function parseEncodingQuality(
   acceptEncoding: string,
-  target: SupportedCompressionEncoding
+  target: PassThroughEncoding
 ): number {
   let matched = false;
   let bestQ = 0;
@@ -79,6 +79,36 @@ export function negotiateCompressionEncoding(
   if (brQ <= 0 && gzipQ <= 0) return null;
   if (brQ >= gzipQ && brQ > 0) return 'br';
   return 'gzip';
+}
+
+export type PassThroughEncoding = 'br' | 'gzip' | 'deflate';
+
+export function normalizeContentEncoding(raw: string | undefined): PassThroughEncoding | null {
+  if (!raw) return null;
+  const lower = raw.toLowerCase().trim();
+  if (lower === 'br') return 'br';
+  if (lower === 'gzip' || lower === 'x-gzip') return 'gzip';
+  if (lower === 'deflate' || lower === 'x-deflate') return 'deflate';
+  return null;
+}
+
+export function parseAcceptedEncodings(
+  acceptEncodingHeader: string | string[] | undefined
+): Set<PassThroughEncoding> {
+  const accepted = new Set<PassThroughEncoding>();
+  if (!acceptEncodingHeader) return accepted;
+  const raw = Array.isArray(acceptEncodingHeader)
+    ? acceptEncodingHeader.join(', ')
+    : acceptEncodingHeader;
+  if (!raw.trim()) return accepted;
+
+  const candidates: PassThroughEncoding[] = ['br', 'gzip', 'deflate'];
+  for (const enc of candidates) {
+    if (parseEncodingQuality(raw, enc) > 0) {
+      accepted.add(enc);
+    }
+  }
+  return accepted;
 }
 
 export function appendVaryAcceptEncoding(res: express.Response): void {
@@ -180,4 +210,19 @@ export async function sendMaybeCompressed(
       res.send(buf);
     }
   }
+}
+
+export async function sendJsonMaybeCompressed(
+  req: express.Request,
+  res: express.Response,
+  payload: unknown,
+  statusCode: number = 200
+): Promise<void> {
+  await sendMaybeCompressed(
+    req,
+    res,
+    statusCode,
+    'application/json; charset=utf-8',
+    JSON.stringify(payload)
+  );
 }

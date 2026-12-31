@@ -21,6 +21,7 @@ import type { VBrowserPlusConfig, VBrowserPlusSession } from '../core/vbrowserPl
 import { isSearchUrl, parseSearchUrl } from '../core/urlUtils';
 import { isYouTubeUrl, parseYouTubeUrl } from '../core/youtubeUtils';
 import type { PanicKeyEventLike } from '../core/panicKey';
+import { buildLivePreviewStyle, type LiveTabPreviewState } from '../core/tabPreview';
 import { useUiLang } from '../core/uiLang';
 import { HeadlessDomViewport } from './HeadlessDomViewport';
 import { HeadlessViewport } from './HeadlessViewport';
@@ -98,6 +99,7 @@ interface ProxyViewportProps {
   panicShortcutLabel?: string | null;
   onCheckPanicKey?: (ev: PanicKeyEventLike, isEditableTarget: boolean) => boolean;
   iframeModeEnabled?: boolean;
+  livePreview?: LiveTabPreviewState | null;
 }
 
 const SYRTIS_LOGO_SRC = '/assets/syrtis-logo.png';
@@ -157,6 +159,7 @@ export function ProxyViewport({
   panicShortcutLabel,
   onCheckPanicKey,
   iframeModeEnabled = false,
+  livePreview = null,
 }: ProxyViewportProps) {
   const [lang] = useUiLang();
   const isJa = lang === 'ja';
@@ -219,6 +222,26 @@ export function ProxyViewport({
 
   const homeFocusClass =
     'focus-within:border-white/48 focus-within:bg-neutral-950/46 focus-within:shadow-[0_18px_52px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.32)]';
+
+  const previewStyle = livePreview ? buildLivePreviewStyle(livePreview) : undefined;
+  const activeIsVbp =
+    !isHomeScreenVisible &&
+    activeTab.proxySrc !== 'search' &&
+    activeTab.proxySrc !== 'youtube' &&
+    !isYouTubeUrl(activeTab.currentUrl) &&
+    activeTab.proxyMode === 'browser_plus';
+  const previewedTab = livePreview ? tabs.find((t) => t.id === livePreview.tabId) ?? null : null;
+  const previewVbpTabId =
+    !activeIsVbp &&
+    previewedTab &&
+    previewedTab.id !== activeTab.id &&
+    previewedTab.proxySrc &&
+    previewedTab.proxySrc !== 'search' &&
+    previewedTab.proxySrc !== 'youtube' &&
+    !isYouTubeUrl(previewedTab.currentUrl) &&
+    previewedTab.proxyMode === 'browser_plus'
+      ? previewedTab.id
+      : null;
 
   return (
     <main className="relative flex flex-1 flex-col overflow-hidden bg-transparent">
@@ -551,6 +574,7 @@ export function ProxyViewport({
 
       {tabs.map((tab) => {
         const isActive = tab.id === activeTab.id;
+        const isPreviewed = !isActive && livePreview?.tabId === tab.id;
         if (!tab.proxySrc) return null;
 
         if (tab.proxySrc === 'search' || isSearchUrl(tab.currentUrl)) {
@@ -562,6 +586,8 @@ export function ProxyViewport({
               parsedSearch={parsedSearch}
               mode={mode}
               isActive={isActive}
+              isPreviewed={isPreviewed}
+              previewStyle={isPreviewed ? previewStyle : undefined}
               useChromeTopInset={useChromeTopInset}
               reloadKey={searchReloadKeys[tab.id] ?? 0}
               onSearchNavigate={(searchUrl) => onSearchNavigate?.(tab.id, searchUrl)}
@@ -580,6 +606,8 @@ export function ProxyViewport({
               key={`youtube-${tab.id}`}
               parsed={parsedYouTube}
               isActive={isActive}
+              isPreviewed={isPreviewed}
+              previewStyle={isPreviewed ? previewStyle : undefined}
               useChromeTopInset={useChromeTopInset}
               reloadKey={youtubeReloadKeys[tab.id] ?? 0}
               canGoBack={tab.historyIndex > 0}
@@ -611,6 +639,8 @@ export function ProxyViewport({
                 htabId={htabId}
                 engineLabel={label}
                 isActive={isActive}
+                isPreviewed={isPreviewed}
+                previewStyle={isPreviewed ? previewStyle : undefined}
                 isLoading={tab.isLoading}
                 blockHeavyMedia={headlessBlockMedia}
                 canSwitchToScreenshot={canScreenshot}
@@ -633,6 +663,8 @@ export function ProxyViewport({
               sessionId={tabSessionId}
               htabId={htabId}
               isActive={isActive}
+              isPreviewed={isPreviewed}
+              previewStyle={isPreviewed ? previewStyle : undefined}
               isLoading={tab.isLoading}
               blockHeavyMedia={headlessBlockMedia}
               onStateUpdate={(snap, cookieCount, nextBlock) =>
@@ -661,10 +693,13 @@ export function ProxyViewport({
               title={`Iframe: ${tab.title}`}
               sandbox="allow-forms allow-scripts allow-downloads allow-same-origin allow-popups"
               referrerPolicy="no-referrer"
+              style={isPreviewed ? previewStyle : undefined}
               onLoad={() => {
                 onIframeLoad?.(tab.id);
               }}
-              className={`h-full w-full flex-1 border-0 bg-white ${isActive ? 'block' : 'hidden'}`}
+              className={`h-full w-full flex-1 border-0 bg-white ${
+                isActive || isPreviewed ? 'block' : 'hidden'
+              }`}
             />
           );
         }
@@ -683,11 +718,14 @@ export function ProxyViewport({
             // Privilege separation: omit allow-same-origin and allow-top-navigation
             sandbox="allow-forms allow-scripts allow-downloads"
             referrerPolicy="no-referrer"
+            style={isPreviewed ? previewStyle : undefined}
             onLoad={() => {
               postInsetToIframe(iframeMapRef.current.get(tab.id) ?? null, useChromeTopInset);
               onIframeLoad?.(tab.id);
             }}
-            className={`h-full w-full flex-1 border-0 bg-white ${isActive ? 'block' : 'hidden'}`}
+            className={`h-full w-full flex-1 border-0 bg-white ${
+              isActive || isPreviewed ? 'block' : 'hidden'
+            }`}
           />
         );
       })}
@@ -699,13 +737,9 @@ export function ProxyViewport({
         onVbpRequestTokenRefresh &&
         onVbpError && (
           <VBrowserPlusViewport
-            isVisible={
-              !isHomeScreenVisible &&
-              activeTab.proxySrc !== 'search' &&
-              activeTab.proxySrc !== 'youtube' &&
-              !isYouTubeUrl(activeTab.currentUrl) &&
-              activeTab.proxyMode === 'browser_plus'
-            }
+            isVisible={activeIsVbp}
+            previewTabId={previewVbpTabId}
+            previewStyle={previewVbpTabId ? previewStyle : undefined}
             activeTabId={activeTab.id}
             proxyOrigin={vbrowserPlusSession.proxyOrigin}
             frameToken={vbrowserPlusSession.frameToken}

@@ -1,5 +1,5 @@
 import { Activity, Camera, Film, Loader2, RefreshCw, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildHeadlessWsUrl,
   type DomDeltaOp,
@@ -20,6 +20,8 @@ interface HeadlessDomViewportProps {
   htabId: string;
   engineLabel: string;
   isActive: boolean;
+  isPreviewed?: boolean;
+  previewStyle?: CSSProperties;
   isLoading: boolean;
   blockHeavyMedia: boolean;
   canSwitchToScreenshot?: boolean;
@@ -105,6 +107,8 @@ export function HeadlessDomViewport({
   htabId,
   engineLabel,
   isActive,
+  isPreviewed = false,
+  previewStyle,
   isLoading,
   blockHeavyMedia,
   canSwitchToScreenshot = true,
@@ -1060,8 +1064,9 @@ export function HeadlessDomViewport({
   return (
     <div
       ref={containerRef}
+      style={!isActive && isPreviewed ? previewStyle : undefined}
       className={`relative flex h-full w-full flex-1 overflow-hidden bg-white ${
-        isActive ? 'flex' : 'hidden'
+        isActive || isPreviewed ? 'flex' : 'hidden'
       }`}
     >
       {/* Mirrored DOM lives in an isolated iframe with NO allow-scripts:

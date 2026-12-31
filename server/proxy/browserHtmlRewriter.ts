@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import * as cheerio from 'cheerio';
 import {
   isAlreadyProxiedPath,
@@ -14,6 +15,8 @@ export interface BrowserHtmlRewriteOptions {
   tabId: string;
   proxyOrigin: string;
   encryptTargetUrl: (targetUrl: string) => string;
+  /** Load the static runtime shim from a cacheable immutable URL instead of inlining it on every page */
+  externalShim?: boolean;
 }
 
 export interface BrowserHtmlRewriteResult {
@@ -116,18 +119,12 @@ function safeJsonForInlineScript(value: unknown): string {
     .replace(/\u2029/g, '\\u2029');
 }
 
-function buildRuntimeShimScript(cfg: {
-  sessionId: string;
-  tabId: string;
-  baseUrl: string;
-  proxyOrigin: string;
-}): string {
-  const cfgJson = safeJsonForInlineScript(cfg);
-  return `<script data-horizon-shim="1">(function(){
+const RUNTIME_SHIM_BODY = `(function(){
   if (window.__horizonShimInstalled) return;
   window.__horizonShimInstalled = true;
   try {
-    var CFG = ${cfgJson};
+    var CFG = window.__horizonShimCfg || {};
+    try { delete window.__horizonShimCfg; } catch (_eCfg) {}
     var ORIGIN = CFG.proxyOrigin || '';
     var PROXY_FETCH_URL = ORIGIN + '/browser/fetch';
     var PROXY_RESOLVE_URL = ORIGIN + '/browser/resolve';
@@ -1321,7 +1318,31 @@ function buildRuntimeShimScript(cfg: {
       };
     }
   } catch (_err) {}
-})();</script>`;
+})();`;
+
+export const RUNTIME_SHIM_HASH = crypto
+  .createHash('sha256')
+  .update(RUNTIME_SHIM_BODY)
+  .digest('hex')
+  .slice(0, 12);
+export const RUNTIME_SHIM_PATH = `/browser/shim.${RUNTIME_SHIM_HASH}.js`;
+export const RUNTIME_SHIM_SOURCE = RUNTIME_SHIM_BODY;
+
+function buildRuntimeShimScript(
+  cfg: {
+    sessionId: string;
+    tabId: string;
+    baseUrl: string;
+    proxyOrigin: string;
+  },
+  externalShim?: boolean
+): string {
+  const cfgJson = safeJsonForInlineScript(cfg);
+  if (externalShim) {
+    const src = `${escapeHtmlAttr(cfg.proxyOrigin || '')}${RUNTIME_SHIM_PATH}`;
+    return `<script data-horizon-shim="1">window.__horizonShimCfg=${cfgJson};</script><script data-horizon-shim="1" src="${src}"></script>`;
+  }
+  return `<script data-horizon-shim="1">window.__horizonShimCfg=${cfgJson};${RUNTIME_SHIM_BODY}</script>`;
 }
 
 const NON_JS_SCRIPT_TYPES = new Set([
@@ -1706,12 +1727,15 @@ export function rewriteBrowserHtmlDocument(
   const rawTitle = firstTitleEl ? $(firstTitleEl).text().trim() : '';
   const title = rawTitle || effectiveBaseUrl;
 
-  const shim = buildRuntimeShimScript({
-    sessionId: options.sessionId,
-    tabId: options.tabId,
-    baseUrl: effectiveBaseUrl,
-    proxyOrigin: options.proxyOrigin,
-  });
+  const shim = buildRuntimeShimScript(
+    {
+      sessionId: options.sessionId,
+      tabId: options.tabId,
+      baseUrl: effectiveBaseUrl,
+      proxyOrigin: options.proxyOrigin,
+    },
+    options.externalShim
+  );
 
   const topInsetSnippet = buildChromeTopInsetSnippet();
   if (headEl) {

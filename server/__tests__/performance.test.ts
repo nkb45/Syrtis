@@ -6,7 +6,13 @@ import zlib from 'node:zlib';
 import express from 'express';
 import { encryptUrl } from '../crypto/aesGcm.ts';
 import { keyExchangeManager } from '../crypto/keyExchange.ts';
-import { rewriteBrowserHtmlDocument } from '../proxy/browserHtmlRewriter.ts';
+import {
+  RUNTIME_SHIM_HASH,
+  RUNTIME_SHIM_PATH,
+  RUNTIME_SHIM_SOURCE,
+  rewriteBrowserHtmlDocument,
+} from '../proxy/browserHtmlRewriter.ts';
+import { config as defaultAppConfig } from '../config.ts';
 import { handleBrowserAssetStreamRequest } from '../proxy/browserProxyService.ts';
 import { browserSessionStore } from '../proxy/browserSessionStore.ts';
 import { rewriteHtmlDocument } from '../proxy/htmlRewriter.ts';
@@ -18,12 +24,16 @@ import path from 'node:path';
 import { StaticAssetCache, staticAssetCache } from '../proxy/staticCache.ts';
 import { createBrowserProxyRouter } from '../routes/browserProxyRoutes.ts';
 import { createProxyRouter } from '../routes/proxyRoutes.ts';
+import { clearSearchCache, createSearchRouter } from '../routes/searchRoutes.ts';
 import { createDatabase } from '../db/database.ts';
 import { HistoryRepository } from '../db/historyRepo.ts';
 import { SsrfBlockedError } from '../security/ipGuard.ts';
 import { clearDnsCache, resolveAndValidateDns } from '../security/ssrfFetcher.ts';
 import {
   negotiateCompressionEncoding,
+  normalizeContentEncoding,
+  parseAcceptedEncodings,
+  sendJsonMaybeCompressed,
   sendMaybeCompressed,
 } from '../utils/httpCompression.ts';
 import {
@@ -573,3 +583,216 @@ test('createCompressedStaticMiddleware compresses dist assets with br/gzip and a
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('pass-through encoding helpers normalize encodings and honor Accept-Encoding q values', () => {
+  assert.equal(normalizeContentEncoding('br'), 'br');
+  assert.equal(normalizeContentEncoding('x-gzip'), 'gzip');
+  assert.equal(normalizeContentEncoding('x-deflate'), 'deflate');
+  assert.equal(normalizeContentEncoding('zstd'), null);
+  assert.equal(normalizeContentEncoding(undefined), null);
+
+  const accepted = parseAcceptedEncodings('gzip;q=0.8, deflate;q=0, br;q=1');
+  assert.equal(accepted.has('br'), true);
+  assert.equal(accepted.has('gzip'), true);
+  assert.equal(accepted.has('deflate'), false);
+
+  const wildcard = parseAcceptedEncodings('deflate;q=0, *;q=0.5');
+  assert.equal(wildcard.has('br'), true);
+  assert.equal(wildcard.has('gzip'), true);
+  assert.equal(wildcard.has('deflate'), false);
+});
+
+test('externalShim emits hashed immutable script reference and router serves compressed 200 / 304', async () => {
+  const html = '<!doctype html><html><head><title>Shim</title></head><body><p>ok</p></body></html>';
+  const rewritten = rewriteBrowserHtmlDocument(html, {
+    baseUrl: 'https://example.org/',
+    sessionId: 'bsid-ext',
+    tabId: 'btab-ext',
+    proxyOrigin: 'https://proxy.example.org',
+    encryptTargetUrl: (u) => `ENC(${u})`,
+    externalShim: true,
+  });
+
+  assert.ok(rewritten.html.includes(`src="https://proxy.example.org${RUNTIME_SHIM_PATH}"`));
+  assert.ok(rewritten.html.includes('window.__horizonShimCfg='));
+  assert.ok(!rewritten.html.includes('ProxiedWebSocket'));
+  assert.ok(RUNTIME_SHIM_SOURCE.length > 10_000);
+
+  const app = express();
+  app.use('/', createBrowserProxyRouter());
+  const srv = await startHttpServer(app);
+  try {
+    const fetchRaw = (urlPath: string, headers: Record<string, string>) =>
+      new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+        http
+          .get(`${srv.origin}${urlPath}`, { headers }, (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c: Buffer) => chunks.push(c));
+            res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+          })
+          .on('error', reject);
+      });
+
+    const shimBr = await fetchRaw(RUNTIME_SHIM_PATH, { 'Accept-Encoding': 'gzip, br' });
+    assert.equal(shimBr.status, 200);
+    assert.equal(shimBr.headers['content-encoding'], 'br');
+    assert.equal(shimBr.headers['cache-control'], 'public, max-age=31536000, immutable');
+    assert.equal(shimBr.headers['etag'], `"${RUNTIME_SHIM_HASH}"`);
+    assert.equal(shimBr.headers['access-control-allow-origin'], '*');
+    assert.equal(zlib.brotliDecompressSync(shimBr.body).toString('utf8'), RUNTIME_SHIM_SOURCE);
+
+    const shim304 = await fetchRaw(RUNTIME_SHIM_PATH, {
+      'Accept-Encoding': 'br',
+      'If-None-Match': `"${RUNTIME_SHIM_HASH}"`,
+    });
+    assert.equal(shim304.status, 304);
+    assert.equal(shim304.body.length, 0);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('search router races instances in parallel, deduplicates in-flight queries, and compresses JSON responses', async () => {
+  clearSearchCache();
+  const seenCalls: string[] = [];
+  let abortedSlow = false;
+
+  const largeSnippet = 'Syrtis search result snippet '.repeat(8);
+  const makeJson = (host: string) =>
+    JSON.stringify({
+      results: Array.from({ length: 6 }, (_, i) => ({
+        title: `Result ${i} from ${host}`,
+        url: `https://example.org/item-${i}`,
+        content: largeSnippet,
+        engines: ['google'],
+      })),
+    });
+
+  const router = createSearchRouter({
+    appConfig: {
+      ...defaultAppConfig,
+      searxngBaseUrl: '',
+      searxngInstances: ['https://slow.example', 'https://fast.example'],
+      searxngTimeoutMs: 5000,
+    },
+    fetcher: async (url, opts) => {
+      const host = new URL(url).hostname;
+      seenCalls.push(host);
+      if (host === 'slow.example') {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 400);
+          opts?.signal?.addEventListener(
+            'abort',
+            () => {
+              abortedSlow = true;
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
+        });
+        return {
+          statusCode: 200,
+          statusText: 'OK',
+          contentType: 'application/json',
+          body: Buffer.from(makeJson(host), 'utf8'),
+          finalUrl: url,
+          headers: {},
+        };
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      return {
+        statusCode: 200,
+        statusText: 'OK',
+        contentType: 'application/json',
+        body: Buffer.from(makeJson(host), 'utf8'),
+        finalUrl: url,
+        headers: {},
+      };
+    },
+  });
+
+  const app = express();
+  app.use('/api/search', router);
+  const srv = await startHttpServer(app);
+  try {
+    const reqJsonBr = (query: string) =>
+      new Promise<{ status: number; encoding: string | undefined; data: { ok: boolean; instance: string } }>((resolve, reject) => {
+        http
+          .get(
+            `${srv.origin}/api/search?q=${encodeURIComponent(query)}`,
+            { headers: { 'Accept-Encoding': 'br, gzip' } },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on('data', (c: Buffer) => chunks.push(c));
+              res.on('end', () => {
+                const raw = Buffer.concat(chunks);
+                const text =
+                  res.headers['content-encoding'] === 'br'
+                    ? zlib.brotliDecompressSync(raw).toString('utf8')
+                    : raw.toString('utf8');
+                resolve({
+                  status: res.statusCode ?? 0,
+                  encoding: res.headers['content-encoding'],
+                  data: JSON.parse(text),
+                });
+              });
+            }
+          )
+          .on('error', reject);
+      });
+
+    const [r1, r2] = await Promise.all([reqJsonBr('syrtis race'), reqJsonBr('syrtis race')]);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(r1.encoding, 'br');
+    assert.equal(r2.encoding, 'br');
+    assert.equal(r1.data.instance, 'fast.example');
+    assert.equal(r2.data.instance, 'fast.example');
+    assert.equal(abortedSlow, true);
+    // Deduplication ensured only 1 wave (slow + fast = 2 calls), not 2 waves (4 calls)
+    assert.equal(seenCalls.length, 2);
+  } finally {
+    clearSearchCache();
+    await srv.close();
+  }
+});
+
+test('sendJsonMaybeCompressed compresses JSON payloads >= 1KB with Brotli', async () => {
+  const app = express();
+  app.get('/json', async (req, res) => {
+    await sendJsonMaybeCompressed(req, res, {
+      ok: true,
+      items: Array.from({ length: 40 }, (_, i) => ({ id: i, text: 'syrtis-json-compression-item' })),
+    });
+  });
+  const srv = await startHttpServer(app);
+  try {
+    const raw = await new Promise<{ status: number; encoding: string | undefined; body: Buffer }>((resolve, reject) => {
+      http
+        .get(`${srv.origin}/json`, { headers: { 'Accept-Encoding': 'gzip, br' } }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              encoding: res.headers['content-encoding'],
+              body: Buffer.concat(chunks),
+            })
+          );
+        })
+        .on('error', reject);
+    });
+    assert.equal(raw.status, 200);
+    assert.equal(raw.encoding, 'br');
+    const parsed = JSON.parse(zlib.brotliDecompressSync(raw.body).toString('utf8')) as {
+      ok: boolean;
+      items: unknown[];
+    };
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.items.length, 40);
+  } finally {
+    await srv.close();
+  }
+});
+

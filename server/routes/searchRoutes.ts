@@ -3,6 +3,7 @@ import express, { Router } from 'express';
 import { type AppConfig, config as defaultConfig } from '../config.ts';
 import { fetchWithSsrfGuard, FetchTimeoutError } from '../security/ssrfFetcher.ts';
 import { SsrfBlockedError } from '../security/ipGuard.ts';
+import { sendJsonMaybeCompressed } from '../utils/httpCompression.ts';
 import { logger } from '../utils/logger.ts';
 import { extractRequestHost, isProxyOriginRequest } from '../vbrowserPlus/originHelper.ts';
 import { SlidingWindowRateLimiter } from '../vbrowserPlus/wispAuth.ts';
@@ -64,13 +65,30 @@ const MAX_PAGE = 10;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const CACHE_TTL_MS = 60_000;
 const CACHE_MAX_ENTRIES = 100;
+const SEARCH_RACE_BATCH_SIZE = 3;
+const INSTANCE_COOLDOWN_BASE_MS = 30_000;
+const INSTANCE_COOLDOWN_MAX_MS = 120_000;
 
 interface CacheEntry {
   payload: SearchPayload;
   expiresAt: number;
 }
 
+interface InstanceHealth {
+  ewmaMs: number;
+  failures: number;
+  openUntil: number;
+}
+
+interface InFlightSearchEntry {
+  promise: Promise<{ payload: SearchPayload | null; lastReason: string }>;
+  activeWaiters: number;
+  controller: AbortController;
+}
+
 const searchCache = new Map<string, CacheEntry>();
+const instanceHealthMap = new Map<string, InstanceHealth>();
+const inFlightSearches = new Map<string, InFlightSearchEntry>();
 
 function isStrictSameOrigin(req: express.Request): boolean {
   const origin = req.headers.origin;
@@ -458,6 +476,60 @@ function setCached(key: string, payload: SearchPayload): void {
 
 export function clearSearchCache(): void {
   searchCache.clear();
+  instanceHealthMap.clear();
+  inFlightSearches.clear();
+}
+
+function recordInstanceSuccess(baseUrl: string, durationMs: number): void {
+  const prev = instanceHealthMap.get(baseUrl);
+  const clamped = Math.max(1, durationMs);
+  const ewmaMs = prev && prev.ewmaMs > 0 ? prev.ewmaMs * 0.7 + clamped * 0.3 : clamped;
+  instanceHealthMap.set(baseUrl, { ewmaMs, failures: 0, openUntil: 0 });
+}
+
+function recordInstanceFailure(baseUrl: string, isNetworkFailure: boolean): void {
+  const prev = instanceHealthMap.get(baseUrl);
+  const failures = (prev?.failures ?? 0) + 1;
+  const cooldownMs = isNetworkFailure
+    ? Math.min(INSTANCE_COOLDOWN_MAX_MS, INSTANCE_COOLDOWN_BASE_MS * Math.min(failures, 4))
+    : Math.min(INSTANCE_COOLDOWN_BASE_MS, 10_000 * Math.min(failures, 3));
+  instanceHealthMap.set(baseUrl, {
+    ewmaMs: prev?.ewmaMs ?? 0,
+    failures,
+    openUntil: Date.now() + cooldownMs,
+  });
+}
+
+function orderInstancesByHealth(instances: string[]): string[] {
+  const now = Date.now();
+  const healthy: Array<{ url: string; index: number; ewmaMs: number }> = [];
+  const cooling: Array<{ url: string; index: number; openUntil: number }> = [];
+
+  for (let i = 0; i < instances.length; i += 1) {
+    const url = instances[i];
+    const health = instanceHealthMap.get(url);
+    if (health && health.openUntil > now) {
+      cooling.push({ url, index: i, openUntil: health.openUntil });
+    } else {
+      healthy.push({ url, index: i, ewmaMs: health?.ewmaMs ?? 0 });
+    }
+  }
+
+  // Sort known-fast instances ahead of slower ones while preserving configured order for unknowns/ties
+  healthy.sort((a, b) => {
+    const aKnown = a.ewmaMs > 0;
+    const bKnown = b.ewmaMs > 0;
+    if (aKnown && bKnown && Math.abs(a.ewmaMs - b.ewmaMs) >= 100) {
+      return a.ewmaMs - b.ewmaMs;
+    }
+    if (aKnown !== bKnown) {
+      return aKnown ? -1 : 1;
+    }
+    return a.index - b.index;
+  });
+
+  cooling.sort((a, b) => a.openUntil - b.openUntil || a.index - b.index);
+  return [...healthy.map((h) => h.url), ...cooling.map((c) => c.url)];
 }
 
 export interface SearchRouterDeps {
@@ -662,7 +734,7 @@ export function createSearchRouter(deps: SearchRouterDeps = {}): Router {
     const cacheKey = getCacheKey(query, page, category, lang, engine);
     const cached = getCached(cacheKey);
     if (cached) {
-      res.json(cached);
+      await sendJsonMaybeCompressed(req, res, cached);
       return;
     }
 
@@ -676,59 +748,142 @@ export function createSearchRouter(deps: SearchRouterDeps = {}): Router {
       return;
     }
 
-    const abortController = new AbortController();
-    const onClose = () => {
-      if (!res.writableEnded) abortController.abort();
-    };
-    res.once('close', onClose);
-
-    try {
+    const runSearchPipeline = async (
+      sharedSignal: AbortSignal
+    ): Promise<{ payload: SearchPayload | null; lastReason: string }> => {
+      const orderedInstances = orderInstancesByHealth(instances);
       let lastReason = 'SearXNG returned no usable results.';
       let fallbackCandidate: SearchPayload | null = null;
       const responsiveInstances: string[] = [];
 
-      for (const baseUrl of instances) {
-        if (abortController.signal.aborted) {
-          return;
-        }
-        const attempt = await querySearxngInstance(
-          baseUrl,
-          query,
-          page,
-          category,
-          lang,
-          engine,
-          appConfig,
-          fetcher,
-          abortController.signal
-        );
-        if (abortController.signal.aborted) {
-          return;
-        }
-        if (!attempt.networkFailed) {
-          responsiveInstances.push(baseUrl);
-        }
-        if (attempt.reason) {
-          lastReason = attempt.reason;
-        }
-        if (!attempt.payload) {
-          continue;
+      const raceBatch = async (
+        batch: string[],
+        targetEngine: SearchEngineMode,
+        acceptImmediate: (payload: SearchPayload) => boolean
+      ): Promise<{
+        winner: SearchPayload | null;
+        fallback: SearchPayload | null;
+        responsive: string[];
+        reason: string;
+      }> => {
+        const batchController = new AbortController();
+        const onOuterAbort = () => batchController.abort();
+        if (sharedSignal.aborted) {
+          batchController.abort();
+        } else {
+          sharedSignal.addEventListener('abort', onOuterAbort, { once: true });
         }
 
-        if (engine === 'all' || isGoogleMatchedPayload(attempt.payload)) {
+        let winner: SearchPayload | null = null;
+        let fallback: SearchPayload | null = null;
+        let reason = '';
+        const responsive: string[] = [];
+
+        try {
+          await new Promise<void>((resolve) => {
+            let pending = batch.length;
+            let settled = false;
+
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              resolve();
+            };
+
+            if (pending === 0 || sharedSignal.aborted) {
+              finish();
+              return;
+            }
+
+            for (const baseUrl of batch) {
+              const t0 = Date.now();
+              void querySearxngInstance(
+                baseUrl,
+                query,
+                page,
+                category,
+                lang,
+                targetEngine,
+                appConfig,
+                fetcher,
+                batchController.signal
+              )
+                .then((attempt) => {
+                  if (settled) return;
+                  if (!sharedSignal.aborted && !batchController.signal.aborted) {
+                    if (!attempt.networkFailed) {
+                      responsive.push(baseUrl);
+                    }
+                    if (attempt.payload) {
+                      recordInstanceSuccess(baseUrl, Date.now() - t0);
+                    } else {
+                      recordInstanceFailure(baseUrl, attempt.networkFailed);
+                    }
+                  }
+                  if (attempt.reason) {
+                    reason = attempt.reason;
+                  }
+                  if (attempt.payload) {
+                    if (acceptImmediate(attempt.payload)) {
+                      winner = attempt.payload;
+                      batchController.abort();
+                      finish();
+                      return;
+                    }
+                    if (!fallback) {
+                      fallback = attempt.payload;
+                    }
+                  }
+                })
+                .catch(() => {
+                  // querySearxngInstance already handles errors internally
+                })
+                .finally(() => {
+                  pending -= 1;
+                  if (pending === 0) finish();
+                });
+            }
+          });
+        } finally {
+          sharedSignal.removeEventListener('abort', onOuterAbort);
+          if (!batchController.signal.aborted) {
+            batchController.abort();
+          }
+        }
+
+        return { winner, fallback, responsive, reason };
+      };
+
+      for (let i = 0; i < orderedInstances.length; i += SEARCH_RACE_BATCH_SIZE) {
+        if (sharedSignal.aborted) {
+          return { payload: null, lastReason: 'Aborted' };
+        }
+        const batch = orderedInstances.slice(i, i + SEARCH_RACE_BATCH_SIZE);
+        const result = await raceBatch(
+          batch,
+          engine,
+          (payload) => engine === 'all' || isGoogleMatchedPayload(payload)
+        );
+        if (sharedSignal.aborted) {
+          return { payload: null, lastReason: 'Aborted' };
+        }
+        if (result.responsive.length > 0) {
+          responsiveInstances.push(...result.responsive);
+        }
+        if (result.reason) {
+          lastReason = result.reason;
+        }
+        if (result.winner) {
           const finalPayload: SearchPayload = {
-            ...attempt.payload,
+            ...result.winner,
             engine,
             fallbackUsed: false,
           };
           setCached(cacheKey, finalPayload);
-          res.json(finalPayload);
-          return;
+          return { payload: finalPayload, lastReason };
         }
-
-        // Instance ignored `engines=google` and returned non-Google engines only; keep as fallback
-        if (!fallbackCandidate) {
-          fallbackCandidate = attempt.payload;
+        if (result.fallback && !fallbackCandidate) {
+          fallbackCandidate = result.fallback;
         }
       }
 
@@ -739,43 +894,68 @@ export function createSearchRouter(deps: SearchRouterDeps = {}): Router {
           fallbackUsed: true,
         };
         setCached(cacheKey, finalPayload);
-        res.json(finalPayload);
-        return;
+        return { payload: finalPayload, lastReason };
       }
 
-      // If Google mode failed across every instance (e.g. Google temporarily suspended across public
-      // instances), try a quick multi-engine fallback on responsive instances so search still works.
+      // If Google mode failed across every instance, race multi-engine fallback on up to 3 responsive instances
       if (engine === 'google') {
-        const fallbackTargets = (responsiveInstances.length > 0 ? responsiveInstances : instances).slice(0, 3);
-        for (const baseUrl of fallbackTargets) {
-          if (abortController.signal.aborted) {
-            return;
-          }
-          const attempt = await querySearxngInstance(
-            baseUrl,
-            query,
-            page,
-            category,
-            lang,
-            'all',
-            appConfig,
-            fetcher,
-            abortController.signal
-          );
-          if (abortController.signal.aborted) {
-            return;
-          }
-          if (attempt.payload) {
-            const finalPayload: SearchPayload = {
-              ...attempt.payload,
-              engine: 'google',
-              fallbackUsed: true,
-            };
-            setCached(cacheKey, finalPayload);
-            res.json(finalPayload);
-            return;
-          }
+        const fallbackTargets = (
+          responsiveInstances.length > 0 ? responsiveInstances : orderedInstances
+        ).slice(0, SEARCH_RACE_BATCH_SIZE);
+        const result = await raceBatch(fallbackTargets, 'all', () => true);
+        if (sharedSignal.aborted) {
+          return { payload: null, lastReason: 'Aborted' };
         }
+        if (result.winner) {
+          const finalPayload: SearchPayload = {
+            ...result.winner,
+            engine: 'google',
+            fallbackUsed: true,
+          };
+          setCached(cacheKey, finalPayload);
+          return { payload: finalPayload, lastReason };
+        }
+        if (result.reason) {
+          lastReason = result.reason;
+        }
+      }
+
+      return { payload: null, lastReason };
+    };
+
+    let inFlight = inFlightSearches.get(cacheKey);
+    if (!inFlight || inFlight.controller.signal.aborted) {
+      const sharedController = new AbortController();
+      const promise = runSearchPipeline(sharedController.signal).finally(() => {
+        if (inFlightSearches.get(cacheKey)?.promise === promise) {
+          inFlightSearches.delete(cacheKey);
+        }
+      });
+      inFlight = { promise, activeWaiters: 0, controller: sharedController };
+      inFlightSearches.set(cacheKey, inFlight);
+    }
+
+    inFlight.activeWaiters += 1;
+    let waiterReleased = false;
+    const releaseWaiter = (abortIfEmpty: boolean) => {
+      if (waiterReleased) return;
+      waiterReleased = true;
+      inFlight!.activeWaiters = Math.max(0, inFlight!.activeWaiters - 1);
+      if (abortIfEmpty && inFlight!.activeWaiters === 0) {
+        inFlight!.controller.abort();
+      }
+    };
+    const onClose = () => {
+      if (!res.writableEnded) releaseWaiter(true);
+    };
+    res.once('close', onClose);
+
+    try {
+      const outcome = await inFlight.promise;
+      if (res.writableEnded || res.destroyed) return;
+      if (outcome.payload) {
+        await sendJsonMaybeCompressed(req, res, outcome.payload);
+        return;
       }
 
       logger.warn('search.all_instances_failed', {
@@ -783,7 +963,7 @@ export function createSearchRouter(deps: SearchRouterDeps = {}): Router {
         page,
         category,
         engine,
-        lastReason,
+        lastReason: outcome.lastReason,
       });
 
       res.status(502).json({
@@ -793,6 +973,7 @@ export function createSearchRouter(deps: SearchRouterDeps = {}): Router {
       });
     } finally {
       res.removeListener('close', onClose);
+      releaseWaiter(false);
     }
   });
 

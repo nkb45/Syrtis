@@ -165,6 +165,85 @@
   animation: drawer-panel-exit 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
+@keyframes tab-item-enter {
+  from {
+    width: 0;
+    margin-right: -4px;
+    padding-left: 0;
+    padding-right: 0;
+    border-left-width: 0;
+    border-right-width: 0;
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    width: 212px;
+    margin-right: 0;
+    padding-left: 0.625rem;
+    padding-right: 0.625rem;
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tab-item-exit {
+  from {
+    width: 212px;
+    margin-right: 0;
+    padding-left: 0.625rem;
+    padding-right: 0.625rem;
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    width: 0;
+    margin-right: -4px;
+    padding-left: 0;
+    padding-right: 0;
+    border-left-width: 0;
+    border-right-width: 0;
+    opacity: 0;
+    transform: translateY(3px) scale(0.94);
+  }
+}
+
+.tab-item-enter {
+  overflow: hidden;
+  transform-origin: bottom left;
+  will-change: width, opacity, transform;
+  animation: tab-item-enter 210ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.tab-item-exit {
+  overflow: hidden;
+  pointer-events: none;
+  transform-origin: bottom left;
+  will-change: width, opacity, transform;
+  animation: tab-item-exit 170ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+@keyframes tab-preview-card-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tab-preview-frame-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.tab-preview-card-enter {
+  animation: tab-preview-card-enter 140ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @keyframes caret-blink {
   0%, 48% {
     opacity: 1;
@@ -192,7 +271,10 @@
   .settings-panel-exit,
   .dropdown-panel-enter,
   .drawer-panel-enter,
-  .drawer-panel-exit {
+  .drawer-panel-exit,
+  .tab-item-enter,
+  .tab-item-exit,
+  .tab-preview-card-enter {
     animation: none;
   }
 

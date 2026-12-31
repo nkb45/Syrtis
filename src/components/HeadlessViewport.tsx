@@ -1,6 +1,7 @@
 import { Activity, Camera, Film, Gauge, Loader2, X } from 'lucide-react';
 import {
   type CompositionEvent,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
@@ -26,6 +27,8 @@ interface HeadlessViewportProps {
   sessionId: string;
   htabId: string;
   isActive: boolean;
+  isPreviewed?: boolean;
+  previewStyle?: CSSProperties;
   isLoading: boolean;
   blockHeavyMedia: boolean;
   onStateUpdate: (
@@ -118,6 +121,8 @@ export function HeadlessViewport({
   sessionId,
   htabId,
   isActive,
+  isPreviewed = false,
+  previewStyle,
   isLoading,
   blockHeavyMedia,
   onStateUpdate,
@@ -589,8 +594,9 @@ export function HeadlessViewport({
     <div
       ref={containerRef}
       onContextMenu={(e) => e.preventDefault()}
+      style={!isActive && isPreviewed ? previewStyle : undefined}
       className={`relative flex h-full w-full flex-1 items-center justify-center overflow-hidden bg-neutral-950 select-none ${
-        isActive ? 'flex' : 'hidden'
+        isActive || isPreviewed ? 'flex' : 'hidden'
       }`}
     >
       {/* Hidden focused input to support Japanese/CJK IME composition accurately */}

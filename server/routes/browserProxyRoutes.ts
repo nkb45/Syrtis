@@ -20,7 +20,18 @@ import {
   ResponseTooLargeError,
 } from '../security/ssrfFetcher.ts';
 import { InvalidTargetUrlError, validateTargetUrl } from '../security/urlValidator.ts';
-import { sendMaybeCompressed } from '../utils/httpCompression.ts';
+import {
+  RUNTIME_SHIM_HASH,
+  RUNTIME_SHIM_PATH,
+  RUNTIME_SHIM_SOURCE,
+} from '../proxy/browserHtmlRewriter.ts';
+import {
+  appendVaryAcceptEncoding,
+  type CompressionCacheHooks,
+  normalizeContentEncoding,
+  sendMaybeCompressed,
+  type SupportedCompressionEncoding,
+} from '../utils/httpCompression.ts';
 import { staticAssetCache } from '../proxy/staticCache.ts';
 import { logger } from '../utils/logger.ts';
 import { proxyDiagnostics } from '../utils/proxyDiagnostics.ts';
@@ -275,6 +286,13 @@ async function sendAssetStreamResult(
   if (result.headers['content-range']) res.setHeader('Content-Range', result.headers['content-range']);
   if (result.headers['etag']) res.setHeader('ETag', result.headers['etag']);
   if (result.headers['last-modified']) res.setHeader('Last-Modified', result.headers['last-modified']);
+  if (result.contentEncoding) {
+    const normalizedEnc = normalizeContentEncoding(result.contentEncoding);
+    if (normalizedEnc) {
+      appendVaryAcceptEncoding(res);
+      res.setHeader('Content-Encoding', normalizedEnc);
+    }
+  }
   if (!result.decompressed && result.headers['content-length']) {
     res.setHeader('Content-Length', result.headers['content-length']);
   }
@@ -297,6 +315,44 @@ const FETCH_EXPOSED_HEADERS =
 export function createBrowserProxyRouter(): Router {
   const router = Router();
   const jsonParser = express.json({ limit: '2mb' });
+
+  const shimBuffer = Buffer.from(RUNTIME_SHIM_SOURCE, 'utf8');
+  const shimEtag = `"${RUNTIME_SHIM_HASH}"`;
+  const shimCompressed: Partial<Record<SupportedCompressionEncoding, Buffer>> = {};
+  const shimUncompressible: Partial<Record<SupportedCompressionEncoding, boolean>> = {};
+  const shimCompressionHooks: CompressionCacheHooks = {
+    precompressed: shimCompressed,
+    uncompressible: shimUncompressible,
+    onCompressed: (enc, data) => {
+      shimCompressed[enc] = data;
+    },
+    onUncompressible: (enc) => {
+      shimUncompressible[enc] = true;
+    },
+  };
+
+  // Serve content-hashed browser proxy runtime shim once and cache immutably across navigations
+  router.get([RUNTIME_SHIM_PATH, '/browser/shim.js'], async (req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('ETag', shimEtag);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    if (req.headers['if-none-match'] === shimEtag) {
+      appendVaryAcceptEncoding(res);
+      res.status(304).end();
+      return;
+    }
+    await sendMaybeCompressed(
+      req,
+      res,
+      200,
+      'application/javascript; charset=utf-8',
+      shimBuffer,
+      shimCompressionHooks
+    );
+  });
 
   // Create an isolated Web Proxy Browser session (own AES key + own CookieJar)
   router.post('/api/browser/session', (req, res) => {
@@ -476,6 +532,7 @@ export function createBrowserProxyRouter(): Router {
               typeof req.headers['if-modified-since'] === 'string'
                 ? req.headers['if-modified-since']
                 : undefined,
+            clientAcceptEncoding: req.headers['accept-encoding'],
             signal: abortController.signal,
           });
           await sendAssetStreamResult(req, res, result);
@@ -730,6 +787,7 @@ export function createBrowserProxyRouter(): Router {
         rangeHeader: typeof req.headers.range === 'string' ? req.headers.range : undefined,
         ifNoneMatch: typeof req.headers['if-none-match'] === 'string' ? req.headers['if-none-match'] : undefined,
         ifModifiedSince: typeof req.headers['if-modified-since'] === 'string' ? req.headers['if-modified-since'] : undefined,
+        clientAcceptEncoding: req.headers['accept-encoding'],
         signal: abortController.signal,
       });
 
@@ -868,6 +926,7 @@ export function createBrowserProxyRouter(): Router {
         method: upperMethod,
         headers: upstreamHeaders,
         body: requestBody,
+        clientAcceptEncoding: req.headers['accept-encoding'],
         signal: abortController.signal,
       });
 
@@ -883,6 +942,13 @@ export function createBrowserProxyRouter(): Router {
       res.setHeader('X-Horizon-Final-Url', result.finalUrl.replace(/[\r\n]/g, ''));
       res.setHeader('X-Horizon-Headers', encodeURIComponent(JSON.stringify(result.headers)));
       res.setHeader('Content-Type', result.contentType || 'application/octet-stream');
+      if (!noBody && result.contentEncoding) {
+        const normalizedEnc = normalizeContentEncoding(result.contentEncoding);
+        if (normalizedEnc) {
+          appendVaryAcceptEncoding(res);
+          res.setHeader('Content-Encoding', normalizedEnc);
+        }
+      }
       res.status(200);
 
       if (noBody) {
