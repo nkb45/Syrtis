@@ -13,7 +13,6 @@ The third-party games bundled under `public/games/` and `server/browserquest/` r
 | Tetris | https://github.com/MehmetMHY/tetris | Copyright (c) 2026 Mehmet Yilmaz | `MIT` | [`public/games/tetris/LICENSE`](./public/games/tetris/LICENSE) |
 | A Dark Room | https://github.com/doublespeakgames/adarkroom | Michael Townsend & contributors (`doublespeakgames`) | `MPL-2.0` | [`public/games/adarkroom/LICENSE.md`](./public/games/adarkroom/LICENSE.md) |
 | Trimps | https://github.com/Trimps/Trimps.github.io | Copyright (C) 2025 Zach Hood (`Greensatellite`) | `GPL-3.0-or-later`\* | [`public/games/trimps/license.txt`](./public/games/trimps/license.txt) |
-| HexGL | https://github.com/BKcore/HexGL | Copyright (c) 2015 Thibaut Despoulain | `MIT` | [`public/games/hexgl/LICENSE`](./public/games/hexgl/LICENSE) |
 | Particle Clicker | https://github.com/particle-clicker/particle-clicker | Copyright (c) 2014-2016 Igor Babuschkin, Kevin Dungs, Tadej Novak, Gabor Biro | `MIT` | [`public/games/particle-clicker/LICENSE`](./public/games/particle-clicker/LICENSE) |
 | BrowserQuest (code) | https://github.com/mozilla/BrowserQuest | Mozilla & Little Workshop | `MPL-2.0` | [`public/games/browserquest/LICENSE`](./public/games/browserquest/LICENSE), [`server/browserquest/LICENSE`](./server/browserquest/LICENSE) |
 | BrowserQuest (assets) | https://github.com/mozilla/BrowserQuest | Mozilla & Little Workshop (`http://www.littleworkshop.fr`) | `CC-BY-SA-3.0` | [`public/games/browserquest/LICENSE`](./public/games/browserquest/LICENSE) |
@@ -44,6 +43,7 @@ The third-party games bundled under `public/games/` and `server/browserquest/` r
 - **Modifications (available in Source Code Form in this repository):**
   - `public/games/adarkroom/index.html`: switched jQuery directly to bundled `lib/jquery.min.js` and removed Google Analytics (`gtag.js`).
   - `public/games/adarkroom/script/engine.js`: disabled redirects to missing standalone `browserWarning.html` / `mobileWarning.html` pages so the game runs inside the embedded viewport (including on mobile/tablet user agents).
+  - `public/games/adarkroom/lang/`: removed locales other than English and Japanese (and `.po`/`.pot` translation templates); updated `langs.js` to list only `en` and `ja`.
 
 ---
 
@@ -56,18 +56,7 @@ The third-party games bundled under `public/games/` and `server/browserquest/` r
 
 ---
 
-### 4. HexGL (`BKcore/HexGL`) — MIT License
-
-- **Source:** https://github.com/BKcore/HexGL
-- **License text:** [`public/games/hexgl/LICENSE`](./public/games/hexgl/LICENSE)
-- **Copyright:** `Copyright (c) 2015 Thibaut Despoulain`
-- **Modifications in `public/games/hexgl/index.html`:**
-  - Changed favicon reference from external `http://hexgl.bkcore.com/favicon.png` to local `favicon.png`.
-  - Removed legacy Google Analytics (`_gaq`) snippet.
-
----
-
-### 5. Particle Clicker (`particle-clicker/particle-clicker`) — MIT License
+### 4. Particle Clicker (`particle-clicker/particle-clicker`) — MIT License
 
 - **Source:** https://github.com/particle-clicker/particle-clicker
 - **License text:** [`public/games/particle-clicker/LICENSE`](./public/games/particle-clicker/LICENSE)
@@ -78,7 +67,7 @@ The third-party games bundled under `public/games/` and `server/browserquest/` r
 
 ---
 
-### 6. BrowserQuest (`mozilla/BrowserQuest`) — MPL-2.0 (Code) / CC-BY-SA 3.0 (Content)
+### 5. BrowserQuest (`mozilla/BrowserQuest`) — MPL-2.0 (Code) / CC-BY-SA 3.0 (Content)
 
 - **Source:** https://github.com/mozilla/BrowserQuest
 - **Attribution:** Mozilla presents an HTML5 mini-MMORPG by **Little Workshop** (http://www.littleworkshop.fr).

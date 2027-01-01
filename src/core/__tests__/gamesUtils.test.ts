@@ -61,10 +61,6 @@ test('buildGamesUrl and getGamesTabTitle format hub and game routes', () => {
     gameId: 'trimps',
     canonicalUrl: 'Games.syr/trimps',
   });
-  assert.deepEqual(parseGamesUrl('https://games.syr/hexgl'), {
-    gameId: 'hexgl',
-    canonicalUrl: 'Games.syr/hexgl',
-  });
   assert.deepEqual(parseGamesUrl('games.syr/particle-clicker'), {
     gameId: 'particle-clicker',
     canonicalUrl: 'Games.syr/particle-clicker',

@@ -29,8 +29,8 @@ const THIRD_PARTY_GAME_LICENSES: readonly LicenseEntry[] = [
     repoUrl: 'https://github.com/doublespeakgames/adarkroom',
     licenseUrl: '/games/adarkroom/LICENSE.md',
     extraLink: { label: 'MPL-2.0', url: 'https://www.mozilla.org/en-US/MPL/2.0/' },
-    noteJa: 'jQuery のローカル参照化、Google Analytics 削除、欠落警告ページへのリダイレクト無効化。',
-    noteEn: 'Bundled jQuery locally, removed Google Analytics, disabled redirects to missing warning pages.',
+    noteJa: 'jQuery のローカル参照化、Google Analytics 削除、欠落警告ページへのリダイレクト無効化、日英以外の言語ファイルを削除。',
+    noteEn: 'Bundled jQuery locally, removed Google Analytics, disabled redirects to missing warning pages, kept only English and Japanese locales.',
   },
   {
     name: 'Trimps (Trimps/Trimps.github.io)',
@@ -40,15 +40,6 @@ const THIRD_PARTY_GAME_LICENSES: readonly LicenseEntry[] = [
     licenseUrl: '/games/trimps/license.txt',
     noteJa: '無改変で同梱（index.html は GPL-3.0-or-later 表記、同梱 license.txt は上流の GPL-2.0 原文を保持）。',
     noteEn: 'Unmodified upstream copy (index.html states GPL-3.0-or-later; upstream license.txt preserves GPL-2.0 text).',
-  },
-  {
-    name: 'HexGL (BKcore/HexGL)',
-    author: 'Copyright (c) 2015 Thibaut Despoulain',
-    license: 'MIT',
-    repoUrl: 'https://github.com/BKcore/HexGL',
-    licenseUrl: '/games/hexgl/LICENSE',
-    noteJa: 'favicon のローカル参照化、旧 Google Analytics スニペット削除。',
-    noteEn: 'Switched favicon to local asset and removed legacy Google Analytics snippet.',
   },
   {
     name: 'Particle Clicker (particle-clicker)',

@@ -2,7 +2,6 @@ export type GameId =
   | 'tetris'
   | 'adarkroom'
   | 'trimps'
-  | 'hexgl'
   | 'particle-clicker'
   | 'browserquest'
   | '2048'
@@ -56,16 +55,6 @@ export const GAMES_CATALOG: readonly GameCatalogItem[] = [
     descJa: '資源や施設、部隊を育てながらマップを攻略する本格放置ストラテジー。',
     controlsEn: 'Click · Auto-saved locally',
     controlsJa: 'クリック操作・ローカル自動保存',
-  },
-  {
-    id: 'hexgl',
-    category: 'arcade',
-    titleEn: 'HexGL',
-    titleJa: 'HexGL',
-    descEn: 'Fast-paced 3D WebGL anti-gravity futuristic racing game.',
-    descJa: 'WebGLで滑らかに走る近未来3D反重力レースゲーム。',
-    controlsEn: 'Arrows / A-D Steer',
-    controlsJa: '矢印 / A・D キー操作',
   },
   {
     id: 'particle-clicker',

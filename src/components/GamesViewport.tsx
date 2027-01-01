@@ -138,34 +138,6 @@ function GamePreviewArt({ id }: { id: GameId }) {
           <rect x="56" y="114" width="76" height="6" rx="3" fill="#10b981" />
         </svg>
       );
-    case 'hexgl':
-      return (
-        <svg viewBox="0 0 240 135" className="h-full w-full" aria-hidden="true">
-          <defs>
-            <linearGradient id="hexgl-bg" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#090c1a" />
-              <stop offset="100%" stopColor="#171e38" />
-            </linearGradient>
-          </defs>
-          <rect width="240" height="135" fill="url(#hexgl-bg)" />
-          <g stroke="rgba(56,189,248,0.28)" strokeWidth="1.2">
-            <line x1="120" y1="54" x2="0" y2="135" />
-            <line x1="120" y1="54" x2="50" y2="135" />
-            <line x1="120" y1="54" x2="120" y2="135" />
-            <line x1="120" y1="54" x2="190" y2="135" />
-            <line x1="120" y1="54" x2="240" y2="135" />
-          </g>
-          <g stroke="rgba(168,85,247,0.35)" strokeWidth="1">
-            <line x1="0" y1="115" x2="240" y2="115" />
-            <line x1="0" y1="92" x2="240" y2="92" />
-            <line x1="0" y1="74" x2="240" y2="74" />
-          </g>
-          <polygon points="120,66 146,104 120,96 94,104" fill="#38bdf8" opacity="0.92" />
-          <polygon points="120,66 130,99 120,96 110,99" fill="#e0f2fe" />
-          <circle cx="120" cy="100" r="6" fill="#22d3ee" opacity="0.8" />
-          <line x1="20" y1="54" x2="220" y2="54" stroke="rgba(232,121,249,0.55)" strokeWidth="1.5" />
-        </svg>
-      );
     case 'particle-clicker':
       return (
         <svg viewBox="0 0 240 135" className="h-full w-full" aria-hidden="true">
@@ -453,7 +425,6 @@ export function GamesViewport({
       }
       case 'adarkroom':
       case 'trimps':
-      case 'hexgl':
       case 'particle-clicker':
       case 'browserquest':
         return null;
@@ -656,26 +627,6 @@ export function GamesViewport({
                 licenseLabel="GPL-3.0-or-later"
                 licenseHref="/games/trimps/license.txt"
                 bgClass="bg-[#1b1b1b]"
-              />
-            )}
-            {activeGameMeta.id === 'hexgl' && (
-              <EmbeddedGameFrame
-                src="/games/hexgl/index.html"
-                title="HexGL"
-                isActive={isActive}
-                reloadKey={reloadKey}
-                isFullscreen={isFullscreen}
-                allow="autoplay; fullscreen"
-                hint={
-                  isJa
-                    ? '← →（A/D）で操縦。画面をクリックしてから操作してください。WebGL が必要です。'
-                    : 'Steer with Arrow keys or A/D. Click the game canvas to focus. Requires WebGL.'
-                }
-                sourceLabel="© 2015 Thibaut Despoulain · BKcore/HexGL"
-                sourceHref="https://github.com/BKcore/HexGL"
-                licenseLabel="MIT"
-                licenseHref="/games/hexgl/LICENSE"
-                bgClass="bg-black"
               />
             )}
             {activeGameMeta.id === 'particle-clicker' && (
