@@ -485,11 +485,11 @@ export function ProxyViewport({
 
           <div className="absolute top-[86px] right-5 flex items-center gap-2.5 sm:top-[92px] sm:right-8">
             <a
-              href="https://github.com/nkb45"
+              href="https://github.com/nkb45/Syrtis"
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="GitHub (nkb45)"
-              title="GitHub (nkb45)"
+              aria-label="GitHub (nkb45/Syrtis)"
+              title="GitHub (nkb45/Syrtis)"
               className="flex h-6 w-6 items-center justify-center rounded-md text-white/65 drop-shadow-[0_1px_8px_rgba(0,0,0,0.75)] transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70"
             >
               <Github className="h-[15px] w-[15px]" aria-hidden="true" />

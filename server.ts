@@ -7,6 +7,10 @@ import { BookmarksRepository } from './server/db/bookmarksRepo.ts';
 import { getDatabase } from './server/db/database.ts';
 import { HistoryRepository } from './server/db/historyRepo.ts';
 import { TabsRepository } from './server/db/tabsRepo.ts';
+import {
+  attachBrowserQuest,
+  BROWSERQUEST_STATUS_PATH,
+} from './server/browserquest/attachBrowserQuest.ts';
 import { attachHeadlessWebSocket } from './server/headless/headlessWsServer.ts';
 import { registerHeadlessShutdownHooks } from './server/headless/headlessManager.ts';
 import { attachWebSocketProxy } from './server/proxy/wsProxyService.ts';
@@ -38,6 +42,7 @@ export interface HorizonServerDeps {
   wispTokenManager?: WispTokenManager;
   scramjetProxyApp?: express.Express;
   httpServer?: http.Server;
+  getBrowserQuestPlayerCount?: () => number;
 }
 
 export async function createHorizonServer(deps: HorizonServerDeps = {}) {
@@ -120,6 +125,10 @@ export async function createHorizonServer(deps: HorizonServerDeps = {}) {
   app.use('/api', createStateRouter({ bookmarksRepo, historyRepo, tabsRepo }));
   app.use('/', createBrowserProxyRouter());
   app.use('/', createProxyRouter(historyRepo));
+  app.get(BROWSERQUEST_STATUS_PATH, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json([deps.getBrowserQuestPlayerCount ? deps.getBrowserQuestPlayerCount() : 0]);
+  });
 
   if (!config.isProduction) {
     const { createServer: createViteServer } = await import('vite');
@@ -170,10 +179,12 @@ if (isMainModule) {
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
 
+  let browserQuestServer: ReturnType<typeof attachBrowserQuest> | null = null;
   createHorizonServer({
     wispTokenManager: sharedWispTokenManager,
     scramjetProxyApp: scramjetApp,
     httpServer: server,
+    getBrowserQuestPlayerCount: () => browserQuestServer?.getPlayerCount() ?? 0,
   })
     .then((app) => {
       server.on('request', app);
@@ -183,6 +194,7 @@ if (isMainModule) {
         appConfig: config,
         tokenManager: sharedWispTokenManager,
       });
+      browserQuestServer = attachBrowserQuest(server);
       registerHeadlessShutdownHooks();
       server.on('error', (err) => {
         logger.error('server.listen_failed', {
@@ -227,6 +239,7 @@ if (isMainModule) {
         const forceTimer = setTimeout(() => process.exit(0), 2000);
         forceTimer.unref();
         proxyServer?.close();
+        browserQuestServer?.close();
         server.close(() => {
           clearTimeout(forceTimer);
           process.exit(0);

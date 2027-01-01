@@ -53,6 +53,26 @@ test('buildGamesUrl and getGamesTabTitle format hub and game routes', () => {
     gameId: 'tetris',
     canonicalUrl: 'Games.syr/tetris',
   });
+  assert.deepEqual(parseGamesUrl('Games.syr/adarkroom'), {
+    gameId: 'adarkroom',
+    canonicalUrl: 'Games.syr/adarkroom',
+  });
+  assert.deepEqual(parseGamesUrl('games.syr/trimps'), {
+    gameId: 'trimps',
+    canonicalUrl: 'Games.syr/trimps',
+  });
+  assert.deepEqual(parseGamesUrl('https://games.syr/hexgl'), {
+    gameId: 'hexgl',
+    canonicalUrl: 'Games.syr/hexgl',
+  });
+  assert.deepEqual(parseGamesUrl('games.syr/particle-clicker'), {
+    gameId: 'particle-clicker',
+    canonicalUrl: 'Games.syr/particle-clicker',
+  });
+  assert.deepEqual(parseGamesUrl('games.syr/browserquest'), {
+    gameId: 'browserquest',
+    canonicalUrl: 'Games.syr/browserquest',
+  });
   assert.equal(getGamesTabTitle({ gameId: null, canonicalUrl: 'Games.syr' }, true), 'Games.syr · ゲーム集');
   assert.equal(
     getGamesTabTitle({ gameId: 'snake', canonicalUrl: 'Games.syr/snake' }, false),

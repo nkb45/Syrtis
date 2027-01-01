@@ -243,4 +243,14 @@ Render 向けのより細かいパラメータ説明は [`DEPLOY_RENDER.md`](./D
 
 ## ライセンス
 
-[AGPL-3.0-only](./LICENSE)
+Syrtis 本体は [AGPL-3.0-only](./LICENSE) のもとで配布されています。
+
+`Games.syr` に組み込まれているサードパーティ製ゲームの著作権表示・ライセンス・変更履歴の詳細は [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) を参照してください（各ゲームのライセンス原文もそれぞれのディレクトリ内に保持しています）。
+
+- **Tetris** (`MehmetMHY/tetris`) — MIT License
+- **A Dark Room** (`doublespeakgames/adarkroom`) — MPL-2.0
+- **Trimps** (`Trimps/Trimps.github.io`) — GPL-3.0-or-later（`index.html` 記載。同梱の `license.txt` は GPL-2.0 原文）
+- **HexGL** (`BKcore/HexGL`) — MIT License
+- **Particle Clicker** (`particle-clicker/particle-clicker`) — MIT License
+- **BrowserQuest** (`mozilla/BrowserQuest`) — コード: MPL-2.0 / アセット: CC-BY-SA 3.0（Mozilla & Little Workshop）
+

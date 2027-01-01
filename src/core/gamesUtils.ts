@@ -1,4 +1,15 @@
-export type GameId = 'tetris' | '2048' | 'snake' | 'minesweeper' | 'breakout' | 'memory';
+export type GameId =
+  | 'tetris'
+  | 'adarkroom'
+  | 'trimps'
+  | 'hexgl'
+  | 'particle-clicker'
+  | 'browserquest'
+  | '2048'
+  | 'snake'
+  | 'minesweeper'
+  | 'breakout'
+  | 'memory';
 export type GameCategory = 'puzzle' | 'arcade' | 'classic';
 
 export interface GameCatalogItem {
@@ -25,6 +36,56 @@ export const GAMES_CATALOG: readonly GameCatalogItem[] = [
     descJa: 'ホールド・ゴースト・7種バッグ・モバイル操作対応の本格テトリス。',
     controlsEn: 'Arrows / Space / C Hold',
     controlsJa: '矢印・Space 落下・C ホールド',
+  },
+  {
+    id: 'adarkroom',
+    category: 'classic',
+    titleEn: 'A Dark Room',
+    titleJa: 'A Dark Room',
+    descEn: 'Minimalist text adventure that unfolds from a quiet fire into a sprawling world.',
+    descJa: '薄暗い部屋の火起こしから始まる、静かで奥深いテキストアドベンチャー。',
+    controlsEn: 'Click · Arrows to explore',
+    controlsJa: 'クリック・矢印キー（日本語対応）',
+  },
+  {
+    id: 'trimps',
+    category: 'classic',
+    titleEn: 'Trimps',
+    titleJa: 'Trimps',
+    descEn: 'Deep incremental strategy game about managing resources, zones, and your squad.',
+    descJa: '資源や施設、部隊を育てながらマップを攻略する本格放置ストラテジー。',
+    controlsEn: 'Click · Auto-saved locally',
+    controlsJa: 'クリック操作・ローカル自動保存',
+  },
+  {
+    id: 'hexgl',
+    category: 'arcade',
+    titleEn: 'HexGL',
+    titleJa: 'HexGL',
+    descEn: 'Fast-paced 3D WebGL anti-gravity futuristic racing game.',
+    descJa: 'WebGLで滑らかに走る近未来3D反重力レースゲーム。',
+    controlsEn: 'Arrows / A-D Steer',
+    controlsJa: '矢印 / A・D キー操作',
+  },
+  {
+    id: 'particle-clicker',
+    category: 'puzzle',
+    titleEn: 'Particle Clicker',
+    titleJa: 'Particle Clicker',
+    descEn: 'CERN-inspired incremental game exploring modern particle physics discoveries.',
+    descJa: '素粒子物理学の発見をテーマにした、CERN発のクリッカーゲーム。',
+    controlsEn: 'Click detector · Upgrades',
+    controlsJa: 'クリックで実験・アップグレード',
+  },
+  {
+    id: 'browserquest',
+    category: 'classic',
+    titleEn: 'BrowserQuest',
+    titleJa: 'BrowserQuest',
+    descEn: 'Mozilla HTML5 multiplayer action RPG powered by a built-in WebSocket world server.',
+    descJa: '内蔵 WebSocket サーバーで動く Mozilla のマルチプレイ HTML5 アクションRPG。',
+    controlsEn: 'Click to move & attack · Enter Chat',
+    controlsJa: 'クリックで移動・攻撃 · Enter チャット',
   },
   {
     id: '2048',
