@@ -1,3 +1,5 @@
+import { parseGamesUrl } from './gamesUtils';
+
 export interface ClientUrlValidationResult {
   ok: true;
   normalizedUrl: string;
@@ -211,6 +213,14 @@ export function resolveInputToUrlOrSearch(
 
   if (/[\x00-\x1f\x7f]/.test(trimmed)) {
     return { ok: false, reason: 'Invalid characters.' };
+  }
+
+  const parsedGames = parseGamesUrl(trimmed);
+  if (parsedGames) {
+    return {
+      ok: true,
+      normalizedUrl: parsedGames.canonicalUrl,
+    };
   }
 
   if (isSearchUrl(trimmed)) {

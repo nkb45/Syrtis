@@ -18,10 +18,12 @@ import {
   stepTypewriter,
 } from '../core/typewriterPrompt';
 import type { VBrowserPlusConfig, VBrowserPlusSession } from '../core/vbrowserPlusClient';
+import { isGamesUrl, parseGamesUrl } from '../core/gamesUtils';
 import { isSearchUrl, parseSearchUrl } from '../core/urlUtils';
 import { isYouTubeUrl, parseYouTubeUrl } from '../core/youtubeUtils';
 import type { PanicKeyEventLike } from '../core/panicKey';
 import { useUiLang } from '../core/uiLang';
+import { GamesViewport } from './GamesViewport';
 import { HeadlessDomViewport } from './HeadlessDomViewport';
 import { HeadlessViewport } from './HeadlessViewport';
 import { HomeHelpDialog } from './HomeHelpDialog';
@@ -90,10 +92,12 @@ interface ProxyViewportProps {
   onOpenSearchResult?: (tabId: string, url: string, options?: { newTab?: boolean }) => void;
   onSearchLoadingChange?: (tabId: string, isLoading: boolean) => void;
   youtubeReloadKeys?: Record<string, number>;
+  gamesReloadKeys?: Record<string, number>;
   libraryHistory?: HistoryItem[];
   onYouTubeNavigate?: (tabId: string, url: string, options?: { newTab?: boolean }) => void;
   onYouTubeTitleUpdate?: (tabId: string, title: string) => void;
   onYouTubeGoBack?: (tabId: string) => void;
+  onGamesNavigate?: (tabId: string, url: string) => void;
   onGoHome?: () => void;
   panicShortcutLabel?: string | null;
   onCheckPanicKey?: (ev: PanicKeyEventLike, isEditableTarget: boolean) => boolean;
@@ -149,10 +153,12 @@ export function ProxyViewport({
   onOpenSearchResult,
   onSearchLoadingChange,
   youtubeReloadKeys = {},
+  gamesReloadKeys = {},
   libraryHistory = [],
   onYouTubeNavigate,
   onYouTubeTitleUpdate,
   onYouTubeGoBack,
+  onGamesNavigate,
   onGoHome,
   panicShortcutLabel,
   onCheckPanicKey,
@@ -593,6 +599,24 @@ export function ProxyViewport({
           );
         }
 
+        if (tab.proxySrc === 'games' || isGamesUrl(tab.currentUrl)) {
+          const parsedGames = parseGamesUrl(tab.currentUrl) ?? {
+            gameId: null,
+            canonicalUrl: 'Games.syr',
+          };
+          return (
+            <GamesViewport
+              key={`games-${tab.id}`}
+              parsed={parsedGames}
+              isActive={isActive}
+              useChromeTopInset={useChromeTopInset}
+              reloadKey={gamesReloadKeys[tab.id] ?? 0}
+              onNavigate={(url) => onGamesNavigate?.(tab.id, url)}
+              onGoHome={onGoHome}
+            />
+          );
+        }
+
         if (tab.proxyMode === 'headless') {
           const htabId = headlessTabMap[tab.id];
           const tabSessionId = headlessTabSessions[tab.id] ?? headlessSessionId;
@@ -703,7 +727,9 @@ export function ProxyViewport({
               !isHomeScreenVisible &&
               activeTab.proxySrc !== 'search' &&
               activeTab.proxySrc !== 'youtube' &&
+              activeTab.proxySrc !== 'games' &&
               !isYouTubeUrl(activeTab.currentUrl) &&
+              !isGamesUrl(activeTab.currentUrl) &&
               activeTab.proxyMode === 'browser_plus'
             }
             activeTabId={activeTab.id}

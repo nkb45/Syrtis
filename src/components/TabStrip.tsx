@@ -1,6 +1,7 @@
-import { Globe, Play, Plus, Search, X } from 'lucide-react';
+import { Gamepad2, Globe, Play, Plus, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { isGamesUrl } from '../core/gamesUtils';
 import type { HeadlessRenderMode } from '../core/headlessClient';
 import type { BrowserTab, ProxyMode } from '../core/types';
 import { useUiLang } from '../core/uiLang';
@@ -371,9 +372,10 @@ export function TabStrip({
   const hoveredTab = hover ? tabs.find((t) => t.id === hover.tabId) ?? null : null;
   const hoveredIsSearch = hoveredTab ? hoveredTab.proxySrc === 'search' || isSearchUrl(hoveredTab.currentUrl) : false;
   const hoveredIsYouTube = hoveredTab ? hoveredTab.proxySrc === 'youtube' || isYouTubeUrl(hoveredTab.currentUrl) : false;
+  const hoveredIsGames = hoveredTab ? hoveredTab.proxySrc === 'games' || isGamesUrl(hoveredTab.currentUrl) : false;
   const hoveredIsHome = hoveredTab ? !hoveredTab.proxySrc : false;
   const hoveredMode = hoveredTab
-    ? hoveredIsSearch || hoveredIsYouTube
+    ? hoveredIsSearch || hoveredIsYouTube || hoveredIsGames
       ? mode
       : (hoveredTab.proxyMode ?? mode)
     : mode;
@@ -384,7 +386,14 @@ export function TabStrip({
         ringClass: 'border-t-white/80',
         label: 'SyrTube',
       }
-    : getTabModeIndicator(hoveredMode, headlessRenderMode);
+    : hoveredIsGames
+      ? {
+          dotClass: 'bg-emerald-300/90',
+          iconClass: 'text-emerald-300',
+          ringClass: 'border-t-emerald-300',
+          label: 'Games.syr',
+        }
+      : getTabModeIndicator(hoveredMode, headlessRenderMode);
   const hoveredMeta = hoveredTab ? tabPreviews[hoveredTab.id] : undefined;
   const hoveredYouTubeId =
     hoveredTab && hoveredIsYouTube ? extractYouTubeVideoId(hoveredTab.currentUrl) : null;
@@ -395,7 +404,9 @@ export function TabStrip({
       ? isJa
         ? 'Syrtis ホーム'
         : 'Syrtis Home'
-      : extractHostname(hoveredTab.currentUrl)
+      : hoveredIsGames
+        ? 'Games.syr'
+        : extractHostname(hoveredTab.currentUrl)
     : '';
   const hoveredReadableUrl =
     hoveredTab && !hoveredIsHome ? getReadableUrl(hoveredTab.currentUrl) : '';
@@ -424,7 +435,8 @@ export function TabStrip({
           const isActive = isExiting ? wasActive : tab.id === activeTabId;
           const isSearchTab = tab.proxySrc === 'search';
           const isYouTubeTab = tab.proxySrc === 'youtube' || isYouTubeUrl(tab.currentUrl);
-          const tabMode = isSearchTab || isYouTubeTab ? mode : (tab.proxyMode ?? mode);
+          const isGamesTab = tab.proxySrc === 'games' || isGamesUrl(tab.currentUrl);
+          const tabMode = isSearchTab || isYouTubeTab || isGamesTab ? mode : (tab.proxyMode ?? mode);
           const indicator = isYouTubeTab
             ? {
                 dotClass: 'bg-white/80',
@@ -432,7 +444,14 @@ export function TabStrip({
                 ringClass: 'border-t-white/80',
                 label: 'SyrTube',
               }
-            : getTabModeIndicator(tabMode, headlessRenderMode);
+            : isGamesTab
+              ? {
+                  dotClass: 'bg-emerald-300/90',
+                  iconClass: 'text-emerald-300',
+                  ringClass: 'border-t-emerald-300',
+                  label: 'Games.syr',
+                }
+              : getTabModeIndicator(tabMode, headlessRenderMode);
           const animClass = isEntering
             ? 'tab-item-enter'
             : isExiting
@@ -476,6 +495,12 @@ export function TabStrip({
                   <Play
                     className={`shrink-0 fill-current transition-all duration-150 ${indicator.iconClass} ${
                       tab.isLoading ? 'h-[7px] w-[7px]' : 'h-[10px] w-[10px]'
+                    }`}
+                  />
+                ) : isGamesTab ? (
+                  <Gamepad2
+                    className={`shrink-0 transition-all duration-150 ${indicator.iconClass} ${
+                      tab.isLoading ? 'h-[8px] w-[8px]' : 'h-[11px] w-[11px]'
                     }`}
                   />
                 ) : isSearchTab ? (
@@ -579,6 +604,8 @@ export function TabStrip({
                   </span>
                   {hoveredIsYouTube ? (
                     <Play className="h-3.5 w-3.5 shrink-0 fill-current text-white/50" aria-hidden="true" />
+                  ) : hoveredIsGames ? (
+                    <Gamepad2 className="h-3.5 w-3.5 shrink-0 text-emerald-300/80" aria-hidden="true" />
                   ) : hoveredIsSearch ? (
                     <Search className="h-3.5 w-3.5 shrink-0 text-white/50" aria-hidden="true" />
                   ) : (

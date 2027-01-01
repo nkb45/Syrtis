@@ -78,6 +78,12 @@ import {
   resolveInputToUrlOrSearch,
 } from './core/urlUtils';
 import {
+  getGamesTabTitle,
+  isGamesUrl,
+  type ParsedGamesUrl,
+  parseGamesUrl,
+} from './core/gamesUtils';
+import {
   getYouTubeTabTitle,
   isYouTubeUrl,
   type ParsedYouTubeUrl,
@@ -540,6 +546,7 @@ export default function App() {
 
   const [searchReloadKeys, setSearchReloadKeys] = useState<Record<string, number>>({});
   const [youtubeReloadKeys, setYoutubeReloadKeys] = useState<Record<string, number>>({});
+  const [gamesReloadKeys, setGamesReloadKeys] = useState<Record<string, number>>({});
   const [tabPreviews, setTabPreviews] = useState<Record<string, TabPreviewMeta>>({});
 
   const openBuiltInYouTube = useCallback(
@@ -589,6 +596,39 @@ export default function App() {
   );
   interceptYouTubeRef.current = tryInterceptYouTubeUrl;
 
+  const openBuiltInGames = useCallback(
+    (
+      tabId: string,
+      parsed: ParsedGamesUrl,
+      options: {
+        targetMode?: ProxyMode;
+        pushHistory?: boolean;
+        nextHistoryIndex?: number;
+        cacheBuster?: number;
+      } = {}
+    ) => {
+      const preservedMode = options.targetMode ?? mode;
+      if (headlessTabMapRef.current[tabId]) {
+        closeOrReleaseHeadlessTab(tabId);
+      }
+      vbpCommandRef.current?.closeTab(tabId);
+      browser.applyExternalNavigation(tabId, parsed.canonicalUrl, 'games', preservedMode, {
+        pushHistory: options.pushHistory ?? true,
+        nextHistoryIndex: options.nextHistoryIndex,
+        title: getGamesTabTitle(parsed, isJa),
+        urlInput: parsed.canonicalUrl,
+      });
+      browser.clearTabLoading(tabId);
+      if (options.cacheBuster) {
+        setGamesReloadKeys((prev) => ({
+          ...prev,
+          [tabId]: (prev[tabId] ?? 0) + 1,
+        }));
+      }
+    },
+    [browser, closeOrReleaseHeadlessTab, isJa, mode]
+  );
+
   const navigateUnified = useCallback(
     async (
       tabId: string,
@@ -602,6 +642,18 @@ export default function App() {
       } = {}
     ) => {
       const activeMode = options.targetMode ?? mode;
+
+      // Built-in Games.syr arcade hub shared across ALL proxy modes
+      const parsedGames = parseGamesUrl(rawUrl);
+      if (parsedGames) {
+        openBuiltInGames(tabId, parsedGames, {
+          targetMode: activeMode,
+          pushHistory: options.pushHistory,
+          nextHistoryIndex: options.nextHistoryIndex,
+          cacheBuster: options.cacheBuster,
+        });
+        return;
+      }
 
       // Common YouTube interception shared across ALL proxy modes (HTML, SyrEngine, SyrScram/Scramjet, Headless/Chromium/Obscura/Lightpanda)
       const parsedYt = parseYouTubeUrl(rawUrl);
@@ -812,6 +864,7 @@ export default function App() {
       initVBrowserSession,
       isJa,
       mode,
+      openBuiltInGames,
       openBuiltInYouTube,
     ]
   );
@@ -901,7 +954,12 @@ export default function App() {
     (tabId: string) => {
       browser.selectTab(tabId);
       const target = browser.tabs.find((t) => t.id === tabId);
-      if (target?.proxyMode && target.proxySrc !== 'search' && target.proxySrc !== 'youtube') {
+      if (
+        target?.proxyMode &&
+        target.proxySrc !== 'search' &&
+        target.proxySrc !== 'youtube' &&
+        target.proxySrc !== 'games'
+      ) {
         setMode(target.proxyMode);
         if (target.proxyMode === 'browser_plus') {
           vbpCommandRef.current?.selectTab(tabId);
@@ -946,8 +1004,10 @@ export default function App() {
         activeTab.currentUrl &&
         activeTab.proxySrc !== 'search' &&
         activeTab.proxySrc !== 'youtube' &&
+        activeTab.proxySrc !== 'games' &&
         !isSearchUrl(activeTab.currentUrl) &&
         !isYouTubeUrl(activeTab.currentUrl) &&
+        !isGamesUrl(activeTab.currentUrl) &&
         activeTab.proxyMode !== nextMode
       ) {
         void navigateUnified(activeTab.id, activeTab.currentUrl, {
@@ -1005,7 +1065,9 @@ export default function App() {
     if (
       activeTab.proxySrc === 'search' ||
       activeTab.proxySrc === 'youtube' ||
-      isYouTubeUrl(activeTab.currentUrl)
+      activeTab.proxySrc === 'games' ||
+      isYouTubeUrl(activeTab.currentUrl) ||
+      isGamesUrl(activeTab.currentUrl)
     ) {
       if (activeTab.historyIndex <= 0) return;
       const nextIdx = activeTab.historyIndex - 1;
@@ -1020,7 +1082,7 @@ export default function App() {
     if (activeTab.proxyMode === 'headless') {
       const prevIdx = activeTab.historyIndex - 1;
       const prevUrl = prevIdx >= 0 ? activeTab.historyStack[prevIdx] : undefined;
-      if (prevUrl && (isSearchUrl(prevUrl) || isYouTubeUrl(prevUrl))) {
+      if (prevUrl && (isSearchUrl(prevUrl) || isYouTubeUrl(prevUrl) || isGamesUrl(prevUrl))) {
         void navigateUnified(activeTab.id, prevUrl, {
           targetMode: activeTab.proxyMode ?? mode,
           pushHistory: false,
@@ -1045,7 +1107,7 @@ export default function App() {
       if (activeTab.historyIndex <= 0) return;
       const nextIdx = activeTab.historyIndex - 1;
       const fallbackUrl = activeTab.historyStack[nextIdx];
-      if (isSearchUrl(fallbackUrl) || isYouTubeUrl(fallbackUrl)) {
+      if (isSearchUrl(fallbackUrl) || isYouTubeUrl(fallbackUrl) || isGamesUrl(fallbackUrl)) {
         void navigateUnified(activeTab.id, fallbackUrl, {
           targetMode: activeTab.proxyMode ?? mode,
           pushHistory: false,
@@ -1072,7 +1134,9 @@ export default function App() {
     if (
       activeTab.proxySrc === 'search' ||
       activeTab.proxySrc === 'youtube' ||
-      isYouTubeUrl(activeTab.currentUrl)
+      activeTab.proxySrc === 'games' ||
+      isYouTubeUrl(activeTab.currentUrl) ||
+      isGamesUrl(activeTab.currentUrl)
     ) {
       if (
         activeTab.historyIndex < 0 ||
@@ -1095,7 +1159,7 @@ export default function App() {
         activeTab.historyIndex >= 0 && nextIdx < activeTab.historyStack.length
           ? activeTab.historyStack[nextIdx]
           : undefined;
-      if (nextUrl && (isSearchUrl(nextUrl) || isYouTubeUrl(nextUrl))) {
+      if (nextUrl && (isSearchUrl(nextUrl) || isYouTubeUrl(nextUrl) || isGamesUrl(nextUrl))) {
         void navigateUnified(activeTab.id, nextUrl, {
           targetMode: activeTab.proxyMode ?? mode,
           pushHistory: false,
@@ -1125,7 +1189,7 @@ export default function App() {
       }
       const nextIdx = activeTab.historyIndex + 1;
       const fallbackUrl = activeTab.historyStack[nextIdx];
-      if (isSearchUrl(fallbackUrl) || isYouTubeUrl(fallbackUrl)) {
+      if (isSearchUrl(fallbackUrl) || isYouTubeUrl(fallbackUrl) || isGamesUrl(fallbackUrl)) {
         void navigateUnified(activeTab.id, fallbackUrl, {
           targetMode: activeTab.proxyMode ?? mode,
           pushHistory: false,
@@ -1164,6 +1228,13 @@ export default function App() {
     }
     if (activeTab.proxySrc === 'youtube' || isYouTubeUrl(activeTab.currentUrl)) {
       setYoutubeReloadKeys((prev) => ({
+        ...prev,
+        [activeTab.id]: (prev[activeTab.id] ?? 0) + 1,
+      }));
+      return;
+    }
+    if (activeTab.proxySrc === 'games' || isGamesUrl(activeTab.currentUrl)) {
+      setGamesReloadKeys((prev) => ({
         ...prev,
         [activeTab.id]: (prev[activeTab.id] ?? 0) + 1,
       }));
@@ -1580,14 +1651,18 @@ export default function App() {
   const effectiveCanGoBack =
     activeTab.proxySrc !== 'search' &&
     activeTab.proxySrc !== 'youtube' &&
+    activeTab.proxySrc !== 'games' &&
     !isYouTubeUrl(activeTab.currentUrl) &&
+    !isGamesUrl(activeTab.currentUrl) &&
     activeTab.proxyMode === 'headless'
       ? Boolean(headlessNavHistory[activeTab.id]?.canGoBack) || browser.canGoBack
       : browser.canGoBack;
   const effectiveCanGoForward =
     activeTab.proxySrc !== 'search' &&
     activeTab.proxySrc !== 'youtube' &&
+    activeTab.proxySrc !== 'games' &&
     !isYouTubeUrl(activeTab.currentUrl) &&
+    !isGamesUrl(activeTab.currentUrl) &&
     activeTab.proxyMode === 'headless'
       ? Boolean(headlessNavHistory[activeTab.id]?.canGoForward) || browser.canGoForward
       : browser.canGoForward;
@@ -1598,7 +1673,8 @@ export default function App() {
   const isHome = !activeTab.proxySrc;
   const isSearchActive = activeTab.proxySrc === 'search' || isSearchUrl(activeTab.currentUrl);
   const isYouTubeActive = activeTab.proxySrc === 'youtube' || isYouTubeUrl(activeTab.currentUrl);
-  const showWallpaper = isHome || isSearchActive || isYouTubeActive;
+  const isGamesActive = activeTab.proxySrc === 'games' || isGamesUrl(activeTab.currentUrl);
+  const showWallpaper = isHome || isSearchActive || isYouTubeActive || isGamesActive;
   const activeHeadlessTabEngine = headlessTabEngines[activeTab.id];
   const activeCanScreenshot = activeHeadlessTabEngine
     ? isScreenshotSupported(hStatus, activeHeadlessTabEngine)
@@ -1607,6 +1683,7 @@ export default function App() {
     !isHome &&
     !isSearchActive &&
     !isYouTubeActive &&
+    !isGamesActive &&
     (activeTab.proxyMode === 'browser_plus' ||
       activeTab.proxyMode === 'iframe' ||
       (activeTab.proxyMode === 'headless' && hRenderMode === 'screenshot' && activeCanScreenshot));
@@ -2098,12 +2175,16 @@ export default function App() {
             onOpenSearchResult={handleOpenSearchResult}
             onSearchLoadingChange={handleSearchLoadingChange}
             youtubeReloadKeys={youtubeReloadKeys}
+            gamesReloadKeys={gamesReloadKeys}
             libraryHistory={libraryHistory}
             onYouTubeNavigate={handleOpenSearchResult}
             onYouTubeTitleUpdate={(tabId, title) =>
               browser.applyExternalTabState(tabId, { title })
             }
             onYouTubeGoBack={() => handleGoBack()}
+            onGamesNavigate={(tabId, url) => {
+              void navigateUnified(tabId, url, { targetMode: mode, pushHistory: true });
+            }}
             onGoHome={handleGoHome}
             panicShortcutLabel={panicConfig.enabled ? formatPanicBinding(panicConfig.binding) : null}
             onCheckPanicKey={checkAndTriggerPanicKey}

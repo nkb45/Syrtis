@@ -65,6 +65,7 @@ export default defineConfig(() => {
             '**/libcurl/**',
             '**/assets/aistudio/**',
             '**/assets/wallpapers/**',
+            '**/games/**',
           ],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallback: '/index.html',
@@ -79,6 +80,7 @@ export default defineConfig(() => {
             /^\/headless/,
             /^\/sw\.js$/,
             /^\/vbrowser/,
+            /^\/games\//,
           ],
           cleanupOutdatedCaches: true,
           runtimeCaching: [

@@ -1,0 +1,472 @@
+import { ArrowLeft, Gamepad2, Volume2, VolumeX } from 'lucide-react';
+import { useCallback, useState } from 'react';
+import { loadGamesMuted, saveGamesMuted } from '../core/gameAudio';
+import {
+  buildGamesUrl,
+  GAMES_CATALOG,
+  type GameCategory,
+  type GameId,
+  type GamesBestScores,
+  loadGamesBestScores,
+  type ParsedGamesUrl,
+} from '../core/gamesUtils';
+import { useUiLang } from '../core/uiLang';
+import { Game2048 } from './games/Game2048';
+import { GameBreakout } from './games/GameBreakout';
+import { GameMemory } from './games/GameMemory';
+import { GameMinesweeper } from './games/GameMinesweeper';
+import { GameSnake } from './games/GameSnake';
+import { GameTetris } from './games/GameTetris';
+
+interface GamesViewportProps {
+  parsed: ParsedGamesUrl;
+  isActive: boolean;
+  useChromeTopInset?: boolean;
+  reloadKey: number;
+  onNavigate: (url: string) => void;
+  onGoHome?: () => void;
+}
+
+type CategoryFilter = 'all' | GameCategory;
+
+const CATEGORY_LABELS: Record<CategoryFilter, { en: string; ja: string }> = {
+  all: { en: 'All', ja: 'すべて' },
+  puzzle: { en: 'Puzzle', ja: 'パズル' },
+  arcade: { en: 'Arcade', ja: 'アーケード' },
+  classic: { en: 'Classic', ja: '定番' },
+};
+
+function GamePreviewArt({ id }: { id: GameId }) {
+  switch (id) {
+    case 'tetris':
+      return (
+        <svg viewBox="0 0 240 135" className="h-full w-full" aria-hidden="true">
+          <rect width="240" height="135" fill="#0d1118" />
+          <g stroke="rgba(255,255,255,0.05)" strokeWidth="1">
+            <path d="M80 0v135M96 0v135M112 0v135M128 0v135M144 0v135M160 0v135" />
+            <path d="M64 19h112M64 35h112M64 51h112M64 67h112M64 83h112M64 99h112M64 115h112" />
+          </g>
+          {/* Active T-piece */}
+          <g fill="#a855f7">
+            <rect x="113" y="20" width="14" height="14" rx="2" />
+            <rect x="97" y="36" width="14" height="14" rx="2" />
+            <rect x="113" y="36" width="14" height="14" rx="2" />
+            <rect x="129" y="36" width="14" height="14" rx="2" />
+          </g>
+          {/* Ghost outline */}
+          <g fill="none" stroke="rgba(168,85,247,0.45)" strokeWidth="1.5">
+            <rect x="113.5" y="68.5" width="13" height="13" rx="2" />
+            <rect x="97.5" y="84.5" width="13" height="13" rx="2" />
+            <rect x="113.5" y="84.5" width="13" height="13" rx="2" />
+            <rect x="129.5" y="84.5" width="13" height="13" rx="2" />
+          </g>
+          {/* Stacked pieces */}
+          <g fill="#38bdf8">
+            <rect x="65" y="116" width="14" height="14" rx="2" />
+            <rect x="81" y="116" width="14" height="14" rx="2" />
+            <rect x="97" y="116" width="14" height="14" rx="2" />
+            <rect x="113" y="116" width="14" height="14" rx="2" />
+          </g>
+          <g fill="#facc15">
+            <rect x="129" y="100" width="14" height="14" rx="2" />
+            <rect x="145" y="100" width="14" height="14" rx="2" />
+            <rect x="129" y="116" width="14" height="14" rx="2" />
+            <rect x="145" y="116" width="14" height="14" rx="2" />
+          </g>
+          <g fill="#fb923c">
+            <rect x="161" y="84" width="14" height="14" rx="2" />
+            <rect x="161" y="100" width="14" height="14" rx="2" />
+            <rect x="161" y="116" width="14" height="14" rx="2" />
+          </g>
+          <g fill="#22c55e">
+            <rect x="81" y="100" width="14" height="14" rx="2" />
+            <rect x="97" y="100" width="14" height="14" rx="2" />
+          </g>
+        </svg>
+      );
+    case '2048':
+      return (
+        <svg viewBox="0 0 240 135" className="h-full w-full" aria-hidden="true">
+          <rect width="240" height="135" fill="#131720" />
+          <g transform="translate(66, 15)">
+            <rect x="0" y="0" width="108" height="105" rx="10" fill="#1f2532" />
+            <rect x="8" y="8" width="27" height="27" rx="5" fill="#eee4da" />
+            <text x="21.5" y="26.5" textAnchor="middle" fill="#3a332d" fontSize="13" fontWeight="700" fontFamily="monospace">2</text>
+            <rect x="40.5" y="8" width="27" height="27" rx="5" fill="#f2b179" />
+            <text x="54" y="26.5" textAnchor="middle" fill="#fff" fontSize="13" fontWeight="700" fontFamily="monospace">8</text>
+            <rect x="73" y="8" width="27" height="27" rx="5" fill="rgba(255,255,255,0.06)" />
+            <rect x="8" y="40.5" width="27" height="27" rx="5" fill="#f67c5f" />
+            <text x="21.5" y="59" textAnchor="middle" fill="#fff" fontSize="12" fontWeight="700" fontFamily="monospace">32</text>
+            <rect x="40.5" y="40.5" width="27" height="27" rx="5" fill="#edcf72" />
+            <text x="54" y="58.5" textAnchor="middle" fill="#2f2918" fontSize="10" fontWeight="700" fontFamily="monospace">128</text>
+            <rect x="73" y="40.5" width="27" height="27" rx="5" fill="#f59563" />
+            <text x="86.5" y="59" textAnchor="middle" fill="#fff" fontSize="12" fontWeight="700" fontFamily="monospace">16</text>
+            <rect x="8" y="73" width="27" height="25" rx="5" fill="rgba(255,255,255,0.06)" />
+            <rect x="40.5" y="73" width="59.5" height="25" rx="5" fill="#10b981" />
+            <text x="70.25" y="90" textAnchor="middle" fill="#fff" fontSize="12" fontWeight="700" fontFamily="monospace">2048</text>
+          </g>
+        </svg>
+      );
+    case 'snake':
+      return (
+        <svg viewBox="0 0 240 135" className="h-full w-full" aria-hidden="true">
+          <rect width="240" height="135" fill="#0f151d" />
+          <g stroke="rgba(255,255,255,0.05)" strokeWidth="1">
+            <path d="M40 0v135M80 0v135M120 0v135M160 0v135M200 0v135M0 27h240M0 54h240M0 81h240M0 108h240" />
+          </g>
+          <rect x="64" y="75" width="18" height="18" rx="4" fill="#10b981" opacity="0.55" />
+          <rect x="84" y="75" width="18" height="18" rx="4" fill="#10b981" opacity="0.72" />
+          <rect x="104" y="75" width="18" height="18" rx="4" fill="#10b981" opacity="0.88" />
+          <rect x="104" y="55" width="18" height="18" rx="4" fill="#10b981" />
+          <rect x="124" y="55" width="18" height="18" rx="4" fill="#34d399" />
+          <circle cx="137" cy="61" r="2" fill="#052e16" />
+          <circle cx="137" cy="67" r="2" fill="#052e16" />
+          <circle cx="182" cy="64" r="9" fill="#f97316" />
+        </svg>
+      );
+    case 'minesweeper':
+      return (
+        <svg viewBox="0 0 240 135" className="h-full w-full" aria-hidden="true">
+          <rect width="240" height="135" fill="#131720" />
+          <g transform="translate(62, 18)" fontFamily="monospace" fontSize="12" fontWeight="700" textAnchor="middle">
+            {[0, 1, 2, 3, 4].map((c) =>
+              [0, 1, 2, 3].map((r) => {
+                const x = c * 23;
+                const y = r * 23;
+                const isRevealed = (r === 1 && c <= 2) || (r === 2 && c >= 1 && c <= 3) || (r === 0 && c === 0);
+                const isFlag = r === 1 && c === 3;
+                return (
+                  <g key={`${r}-${c}`}>
+                    <rect
+                      x={x}
+                      y={y}
+                      width="20"
+                      height="20"
+                      rx="4"
+                      fill={isRevealed ? '#0c1017' : 'rgba(255,255,255,0.12)'}
+                    />
+                    {r === 1 && c === 1 && <text x={x + 10} y={y + 14.5} fill="#7dd3fc">1</text>}
+                    {r === 1 && c === 2 && <text x={x + 10} y={y + 14.5} fill="#6ee7b7">2</text>}
+                    {r === 2 && c === 2 && <text x={x + 10} y={y + 14.5} fill="#fda4af">3</text>}
+                    {r === 2 && c === 1 && <text x={x + 10} y={y + 14.5} fill="#7dd3fc">1</text>}
+                    {isFlag && (
+                      <g transform={`translate(${x + 5}, ${y + 4})`}>
+                        <path d="M2 1v11" stroke="#fcd34d" strokeWidth="1.8" strokeLinecap="round" />
+                        <path d="M2 2l8 2.5L2 7z" fill="#fcd34d" />
+                      </g>
+                    )}
+                  </g>
+                );
+              })
+            )}
+          </g>
+        </svg>
+      );
+    case 'breakout':
+      return (
+        <svg viewBox="0 0 240 135" className="h-full w-full" aria-hidden="true">
+          <rect width="240" height="135" fill="#0f151d" />
+          <g>
+            {[0, 1, 2, 3, 4].map((c) => (
+              <rect key={`r0-${c}`} x={26 + c * 39} y={20} width="34" height="10" rx="3" fill="#f43f5e" />
+            ))}
+            {[0, 1, 2, 4].map((c) => (
+              <rect key={`r1-${c}`} x={26 + c * 39} y={35} width="34" height="10" rx="3" fill="#fb923c" />
+            ))}
+            {[0, 2, 3, 4].map((c) => (
+              <rect key={`r2-${c}`} x={26 + c * 39} y={50} width="34" height="10" rx="3" fill="#facc15" />
+            ))}
+            {[0, 1, 3, 4].map((c) => (
+              <rect key={`r3-${c}`} x={26 + c * 39} y={65} width="34" height="10" rx="3" fill="#34d399" />
+            ))}
+          </g>
+          <circle cx="148" cy="88" r="5" fill="#f8fafc" />
+          <rect x="92" y="112" width="56" height="8" rx="4" fill="#f8fafc" />
+        </svg>
+      );
+    case 'memory':
+      return (
+        <svg viewBox="0 0 240 135" className="h-full w-full" aria-hidden="true">
+          <rect width="240" height="135" fill="#131720" />
+          <g transform="translate(56, 20)">
+            {[0, 1, 2, 3].map((c) =>
+              [0, 1].map((r) => {
+                const x = c * 34;
+                const y = r * 48;
+                const matchA = (r === 0 && c === 1) || (r === 1 && c === 2);
+                const faceB = r === 0 && c === 3;
+                return (
+                  <g key={`${r}-${c}`}>
+                    <rect
+                      x={x}
+                      y={y}
+                      width="28"
+                      height="40"
+                      rx="6"
+                      fill={matchA ? 'rgba(16,185,129,0.22)' : faceB ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.08)'}
+                      stroke={matchA ? 'rgba(52,211,153,0.55)' : 'rgba(255,255,255,0.14)'}
+                      strokeWidth="1"
+                    />
+                    {matchA && (
+                      <polygon
+                        points={`${x + 14},${y + 12} ${x + 21},${y + 20} ${x + 14},${y + 28} ${x + 7},${y + 20}`}
+                        fill="#34d399"
+                      />
+                    )}
+                    {faceB && <circle cx={x + 14} cy={y + 20} r="6.5" fill="#fcd34d" />}
+                    {!matchA && !faceB && <circle cx={x + 14} cy={y + 20} r="3" fill="rgba(255,255,255,0.2)" />}
+                  </g>
+                );
+              })
+            )}
+          </g>
+        </svg>
+      );
+  }
+}
+
+export function GamesViewport({
+  parsed,
+  isActive,
+  useChromeTopInset = true,
+  reloadKey,
+  onNavigate,
+}: GamesViewportProps) {
+  const [lang] = useUiLang();
+  const isJa = lang === 'ja';
+  const [filter, setFilter] = useState<CategoryFilter>('all');
+  const [muted, setMuted] = useState<boolean>(() => loadGamesMuted());
+  const [bestScores, setBestScores] = useState<GamesBestScores>(() => loadGamesBestScores());
+
+  const handleToggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      saveGamesMuted(next);
+      return next;
+    });
+  }, []);
+
+  const activeGameMeta = parsed.gameId
+    ? GAMES_CATALOG.find((g) => g.id === parsed.gameId) ?? null
+    : null;
+
+  const filteredGames =
+    filter === 'all' ? GAMES_CATALOG : GAMES_CATALOG.filter((g) => g.category === filter);
+
+  const formatBestLabel = (id: GameId): string | null => {
+    switch (id) {
+      case 'tetris': {
+        try {
+          const val = Number.parseInt(window.localStorage.getItem('tetris-high-score') || '0', 10);
+          return val > 0 ? (isJa ? `ベスト ${val}` : `Best ${val}`) : null;
+        } catch {
+          return null;
+        }
+      }
+      case '2048':
+        return bestScores['2048'] ? (isJa ? `ベスト ${bestScores['2048']}` : `Best ${bestScores['2048']}`) : null;
+      case 'snake':
+        return bestScores.snake ? (isJa ? `ベスト ${bestScores.snake}` : `Best ${bestScores.snake}`) : null;
+      case 'breakout':
+        return bestScores.breakout ? (isJa ? `ベスト ${bestScores.breakout}` : `Best ${bestScores.breakout}`) : null;
+      case 'minesweeper': {
+        const easy = bestScores.minesweeper?.easy;
+        return easy !== undefined ? (isJa ? `初級 ${easy}秒` : `Easy ${easy}s`) : null;
+      }
+      case 'memory': {
+        const m4 = bestScores.memory?.['4x4'];
+        return m4 !== undefined ? (isJa ? `4×4 ${m4}手` : `4×4 ${m4} moves`) : null;
+      }
+    }
+  };
+
+  return (
+    <div
+      className={`h-full w-full overflow-y-auto bg-neutral-950/58 text-white backdrop-blur-xl backdrop-saturate-150 ${
+        isActive ? 'block' : 'hidden'
+      }`}
+    >
+      <div
+        className={`mx-auto flex min-h-full w-full max-w-[1040px] flex-col px-5 pb-12 sm:px-8 ${
+          useChromeTopInset ? 'pt-[calc(var(--chrome-top-height,72px)+24px)]' : 'pt-7'
+        }`}
+      >
+        <header className="mb-7 flex items-center justify-between gap-4 border-b border-white/12 pb-4">
+          <div className="flex min-w-0 items-center gap-3">
+            {activeGameMeta ? (
+              <button
+                type="button"
+                onClick={() => onNavigate(buildGamesUrl())}
+                className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/14 bg-white/[0.06] px-3 text-xs font-medium text-white/85 whitespace-nowrap transition-colors hover:bg-white/[0.14] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/75"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{isJa ? 'ゲーム一覧' : 'All Games'}</span>
+              </button>
+            ) : (
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.10] text-white/90">
+                <Gamepad2 className="h-4 w-4" aria-hidden="true" />
+              </span>
+            )}
+            <h1 className="truncate text-lg font-semibold tracking-tight text-white">
+              {activeGameMeta ? (isJa ? activeGameMeta.titleJa : activeGameMeta.titleEn) : 'Games.syr'}
+            </h1>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleMute}
+            aria-pressed={muted}
+            aria-label={muted ? (isJa ? '効果音をオンにする' : 'Unmute sound') : isJa ? '効果音をオフにする' : 'Mute sound'}
+            className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/14 bg-white/[0.06] px-3 text-xs font-medium text-white/80 whitespace-nowrap transition-colors hover:bg-white/[0.14] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/75"
+          >
+            {muted ? (
+              <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">{muted ? (isJa ? 'ミュート' : 'Muted') : isJa ? '効果音' : 'Sound'}</span>
+          </button>
+        </header>
+
+        {activeGameMeta ? (
+          <div className="flex flex-1 flex-col items-center justify-center py-2">
+            {activeGameMeta.id === 'tetris' && (
+              <GameTetris
+                isActive={isActive}
+                isJa={isJa}
+                muted={muted}
+                reloadKey={reloadKey}
+              />
+            )}
+            {activeGameMeta.id === '2048' && (
+              <Game2048
+                isActive={isActive}
+                isJa={isJa}
+                muted={muted}
+                reloadKey={reloadKey}
+                bestScore={bestScores['2048'] ?? 0}
+                onBestChange={setBestScores}
+              />
+            )}
+            {activeGameMeta.id === 'snake' && (
+              <GameSnake
+                isActive={isActive}
+                isJa={isJa}
+                muted={muted}
+                reloadKey={reloadKey}
+                bestScore={bestScores.snake ?? 0}
+                onBestChange={setBestScores}
+              />
+            )}
+            {activeGameMeta.id === 'minesweeper' && (
+              <GameMinesweeper
+                isActive={isActive}
+                isJa={isJa}
+                muted={muted}
+                reloadKey={reloadKey}
+                bestTimes={bestScores.minesweeper ?? {}}
+                onBestChange={setBestScores}
+              />
+            )}
+            {activeGameMeta.id === 'breakout' && (
+              <GameBreakout
+                isActive={isActive}
+                isJa={isJa}
+                muted={muted}
+                reloadKey={reloadKey}
+                bestScore={bestScores.breakout ?? 0}
+                onBestChange={setBestScores}
+              />
+            )}
+            {activeGameMeta.id === 'memory' && (
+              <GameMemory
+                isActive={isActive}
+                isJa={isJa}
+                muted={muted}
+                reloadKey={reloadKey}
+                bestMoves={bestScores.memory ?? {}}
+                onBestChange={setBestScores}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="space-y-6">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+              <div className="max-w-xl">
+                <p className="text-sm leading-relaxed text-white/70">
+                  {isJa
+                    ? 'すぐ遊べるブラウザ内のミニゲーム集です。スコアはこのブラウザに自動保存されます。'
+                    : 'A built-in collection of instant mini-games. Best scores are saved locally in this browser.'}
+                </p>
+              </div>
+              <div
+                role="group"
+                aria-label={isJa ? 'カテゴリ絞り込み' : 'Filter by category'}
+                className="flex shrink-0 items-center gap-1 self-start rounded-lg bg-white/[0.06] p-1 sm:self-auto"
+              >
+                {(['all', 'puzzle', 'arcade', 'classic'] as CategoryFilter[]).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={filter === cat}
+                    onClick={() => setFilter(cat)}
+                    className={`h-8 cursor-pointer rounded-md px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 ${
+                      filter === cat
+                        ? 'bg-white/[0.18] text-white'
+                        : 'text-white/60 hover:text-white'
+                    }`}
+                  >
+                    {isJa ? CATEGORY_LABELS[cat].ja : CATEGORY_LABELS[cat].en}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredGames.map((game) => {
+                const best = formatBestLabel(game.id);
+                const categoryLabel = isJa
+                  ? CATEGORY_LABELS[game.category].ja
+                  : CATEGORY_LABELS[game.category].en;
+                return (
+                  <button
+                    key={game.id}
+                    type="button"
+                    onClick={() => onNavigate(buildGamesUrl(game.id))}
+                    className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-white/12 bg-neutral-950/65 text-left transition-all duration-150 hover:border-white/28 hover:bg-neutral-900/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                  >
+                    <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-white/10">
+                      <div className="h-full w-full transition-transform duration-200 group-hover:scale-[1.03]">
+                        <GamePreviewArt id={game.id} />
+                      </div>
+                    </div>
+                    <div className="flex flex-1 flex-col gap-1.5 p-4">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <h2 className="text-[15px] font-semibold text-white">
+                          {isJa ? game.titleJa : game.titleEn}
+                        </h2>
+                        <span className="shrink-0 text-[11px] text-white/50">{categoryLabel}</span>
+                      </div>
+                      <p className="text-xs leading-relaxed text-white/68">
+                        {isJa ? game.descJa : game.descEn}
+                      </p>
+                      <div className="mt-auto flex items-center gap-1.5 pt-2 text-[11px] font-mono tabular-nums text-white/48">
+                        <span className="truncate">{isJa ? game.controlsJa : game.controlsEn}</span>
+                        {best && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="shrink-0 text-emerald-300/90">{best}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
