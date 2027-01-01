@@ -12,12 +12,9 @@ The third-party games bundled under `public/games/` and `server/browserquest/` r
 | --- | --- | --- | --- | --- |
 | Tetris | https://github.com/MehmetMHY/tetris | Copyright (c) 2026 Mehmet Yilmaz | `MIT` | [`public/games/tetris/LICENSE`](./public/games/tetris/LICENSE) |
 | A Dark Room | https://github.com/doublespeakgames/adarkroom | Michael Townsend & contributors (`doublespeakgames`) | `MPL-2.0` | [`public/games/adarkroom/LICENSE.md`](./public/games/adarkroom/LICENSE.md) |
-| Trimps | https://github.com/Trimps/Trimps.github.io | Copyright (C) 2025 Zach Hood (`Greensatellite`) | `GPL-3.0-or-later`\* | [`public/games/trimps/license.txt`](./public/games/trimps/license.txt) |
 | Particle Clicker | https://github.com/particle-clicker/particle-clicker | Copyright (c) 2014-2016 Igor Babuschkin, Kevin Dungs, Tadej Novak, Gabor Biro | `MIT` | [`public/games/particle-clicker/LICENSE`](./public/games/particle-clicker/LICENSE) |
 | BrowserQuest (code) | https://github.com/mozilla/BrowserQuest | Mozilla & Little Workshop | `MPL-2.0` | [`public/games/browserquest/LICENSE`](./public/games/browserquest/LICENSE), [`server/browserquest/LICENSE`](./server/browserquest/LICENSE) |
 | BrowserQuest (assets) | https://github.com/mozilla/BrowserQuest | Mozilla & Little Workshop (`http://www.littleworkshop.fr`) | `CC-BY-SA-3.0` | [`public/games/browserquest/LICENSE`](./public/games/browserquest/LICENSE) |
-
-\* The header comment in `public/games/trimps/index.html` declares `GPL-3.0-or-later` (`GNU General Public License ... version 3 of the License, or (at your option) any later version`), while the upstream repository's `license.txt` file contains the `GPL-2.0` text. Both are preserved unmodified as distributed upstream.
 
 ---
 
@@ -41,22 +38,13 @@ The third-party games bundled under `public/games/` and `server/browserquest/` r
 - **License:** Mozilla Public License Version 2.0 ([`public/games/adarkroom/LICENSE.md`](./public/games/adarkroom/LICENSE.md), https://www.mozilla.org/en-US/MPL/2.0/)
 - **Attribution:** A Dark Room by Michael Townsend and contributors (`doublespeakgames`).
 - **Modifications (available in Source Code Form in this repository):**
-  - `public/games/adarkroom/index.html`: switched jQuery directly to bundled `lib/jquery.min.js` and removed Google Analytics (`gtag.js`).
+  - `public/games/adarkroom/index.html`: switched jQuery directly to bundled `lib/jquery.min.js`, removed Google Analytics (`gtag.js`), and added responsive viewport scaling styles.
   - `public/games/adarkroom/script/engine.js`: disabled redirects to missing standalone `browserWarning.html` / `mobileWarning.html` pages so the game runs inside the embedded viewport (including on mobile/tablet user agents).
-  - `public/games/adarkroom/lang/`: removed locales other than English and Japanese (and `.po`/`.pot` translation templates); updated `langs.js` to list only `en` and `ja`.
+  - `public/games/adarkroom/lang/`: removed locales other than English and Japanese (and `.po`/`.pot` translation templates); updated `langs.js` to list only `en` and `ja` and refined Japanese button styling in `lang/ja/main.css`.
 
 ---
 
-### 3. Trimps (`Trimps/Trimps.github.io`) — GPL-3.0-or-later
-
-- **Source:** https://github.com/Trimps/Trimps.github.io
-- **License:** GNU General Public License v3.0 or later (declared in `public/games/trimps/index.html`; upstream `license.txt` containing GPL-2.0 text is also preserved unmodified at [`public/games/trimps/license.txt`](./public/games/trimps/license.txt)).
-- **Copyright:** `Copyright (C) 2025 Zach Hood`
-- **Modifications:** None. Distributed unmodified as static files in `public/games/trimps/`.
-
----
-
-### 4. Particle Clicker (`particle-clicker/particle-clicker`) — MIT License
+### 3. Particle Clicker (`particle-clicker/particle-clicker`) — MIT License
 
 - **Source:** https://github.com/particle-clicker/particle-clicker
 - **License text:** [`public/games/particle-clicker/LICENSE`](./public/games/particle-clicker/LICENSE)
@@ -67,7 +55,7 @@ The third-party games bundled under `public/games/` and `server/browserquest/` r
 
 ---
 
-### 5. BrowserQuest (`mozilla/BrowserQuest`) — MPL-2.0 (Code) / CC-BY-SA 3.0 (Content)
+### 4. BrowserQuest (`mozilla/BrowserQuest`) — MPL-2.0 (Code) / CC-BY-SA 3.0 (Content)
 
 - **Source:** https://github.com/mozilla/BrowserQuest
 - **Attribution:** Mozilla presents an HTML5 mini-MMORPG by **Little Workshop** (http://www.littleworkshop.fr).
@@ -78,10 +66,12 @@ The third-party games bundled under `public/games/` and `server/browserquest/` r
   - `public/games/browserquest/js/game.js`: updated RequireJS module path to `'gametypes'` and configured direct WebSocket connection (`dispatcher = false`).
   - `public/games/browserquest/js/gameclient.js`: connected to same-origin `ws(s)://<host>/games/browserquest/ws` and replaced `alert()` calls with `log.error()`.
   - `public/games/browserquest/config/config_build.json` and `config_local.json`: added local config stubs for direct connection.
+  - `server/browserquest/server/package.json` and `server/browserquest/shared/package.json`: marked CommonJS subtrees without affecting ESM `attachBrowserQuest.ts`.
   - `server/browserquest/server/js/vendor/`: replaced legacy npm dependencies with local shims (`underscore.js` from BrowserQuest's bundled Underscore.js 1.1.7, `log.js`, `sanitizer.js`).
   - `server/browserquest/server/js/*.js`: updated `require()` paths to reference `./vendor/*` and removed unused `main.js` / `metrics.js`.
+  - `server/browserquest/server/js/chest.js` and `server/browserquest/shared/js/gametypes.js`: explicitly required `underscore` shim (previously relied on accidental global leak from `map.js`).
   - `server/browserquest/server/js/ws.js`: adapted WebSocket server to Syrtis's installed `ws` library.
-  - `server/browserquest/server/js/map.js`: fixed missing comma in `var` declaration and replaced removed Node.js v0.4 `path.exists` with `fs.access`.
+  - `server/browserquest/server/js/map.js`: fixed missing comma in `var` declaration, removed implicit global `Map` override, and replaced removed Node.js v0.4 `path.exists` with `fs.access`.
   - `server/browserquest/attachBrowserQuest.ts`: added Syrtis integration wrapper (lazy world boot, `/games/browserquest/ws`, `/games/browserquest/status`).
 
 #### Bundled Library inside BrowserQuest

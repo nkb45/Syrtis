@@ -33,15 +33,6 @@ const THIRD_PARTY_GAME_LICENSES: readonly LicenseEntry[] = [
     noteEn: 'Bundled jQuery locally, removed Google Analytics, disabled redirects to missing warning pages, kept only English and Japanese locales.',
   },
   {
-    name: 'Trimps (Trimps/Trimps.github.io)',
-    author: 'Copyright (C) 2025 Zach Hood',
-    license: 'GPL-3.0-or-later',
-    repoUrl: 'https://github.com/Trimps/Trimps.github.io',
-    licenseUrl: '/games/trimps/license.txt',
-    noteJa: '無改変で同梱（index.html は GPL-3.0-or-later 表記、同梱 license.txt は上流の GPL-2.0 原文を保持）。',
-    noteEn: 'Unmodified upstream copy (index.html states GPL-3.0-or-later; upstream license.txt preserves GPL-2.0 text).',
-  },
-  {
     name: 'Particle Clicker (particle-clicker)',
     author: 'Copyright (c) 2014-2016 Igor Babuschkin, Kevin Dungs, Tadej Novak, Gabor Biro',
     license: 'MIT',

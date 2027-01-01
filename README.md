@@ -249,7 +249,6 @@ Syrtis 本体は [AGPL-3.0-only](./LICENSE) のもとで配布されています
 
 - **Tetris** (`MehmetMHY/tetris`) — MIT License
 - **A Dark Room** (`doublespeakgames/adarkroom`) — MPL-2.0
-- **Trimps** (`Trimps/Trimps.github.io`) — GPL-3.0-or-later（`index.html` 記載。同梱の `license.txt` は GPL-2.0 原文）
 - **Particle Clicker** (`particle-clicker/particle-clicker`) — MIT License
 - **BrowserQuest** (`mozilla/BrowserQuest`) — コード: MPL-2.0 / アセット: CC-BY-SA 3.0（Mozilla & Little Workshop）
 

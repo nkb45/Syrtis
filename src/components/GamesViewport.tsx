@@ -101,43 +101,6 @@ function GamePreviewArt({ id }: { id: GameId }) {
           <text x="120" y="118" textAnchor="middle" fill="rgba(255,255,255,0.45)" fontSize="9" fontFamily="monospace" letterSpacing="2">STOKE FIRE</text>
         </svg>
       );
-    case 'trimps':
-      return (
-        <svg viewBox="0 0 240 135" className="h-full w-full" aria-hidden="true">
-          <rect width="240" height="135" fill="#11161f" />
-          <g transform="translate(56, 22)">
-            {[0, 1, 2, 3].map((row) =>
-              [0, 1, 2, 3, 4, 5].map((col) => {
-                const idx = row * 6 + col;
-                const fill =
-                  idx < 7
-                    ? '#10b981'
-                    : idx < 11
-                      ? '#38bdf8'
-                      : idx === 11
-                        ? '#f59e0b'
-                        : idx === 23
-                          ? '#ef4444'
-                          : 'rgba(255,255,255,0.08)';
-                return (
-                  <rect
-                    key={`${row}-${col}`}
-                    x={col * 22}
-                    y={row * 22}
-                    width="18"
-                    height="18"
-                    rx="3"
-                    fill={fill}
-                    opacity={idx < 12 || idx === 23 ? 0.9 : 1}
-                  />
-                );
-              })
-            )}
-          </g>
-          <rect x="56" y="114" width="128" height="6" rx="3" fill="rgba(255,255,255,0.08)" />
-          <rect x="56" y="114" width="76" height="6" rx="3" fill="#10b981" />
-        </svg>
-      );
     case 'particle-clicker':
       return (
         <svg viewBox="0 0 240 135" className="h-full w-full" aria-hidden="true">
@@ -424,7 +387,6 @@ export function GamesViewport({
         }
       }
       case 'adarkroom':
-      case 'trimps':
       case 'particle-clicker':
       case 'browserquest':
         return null;
@@ -608,25 +570,6 @@ export function GamesViewport({
                 licenseLabel="MPL-2.0"
                 licenseHref="/games/adarkroom/LICENSE.md"
                 bgClass="bg-white"
-              />
-            )}
-            {activeGameMeta.id === 'trimps' && (
-              <EmbeddedGameFrame
-                src="/games/trimps/index.html"
-                title="Trimps"
-                isActive={isActive}
-                reloadKey={reloadKey}
-                isFullscreen={isFullscreen}
-                hint={
-                  isJa
-                    ? 'セーブデータはブラウザ内に自動保存されます。'
-                    : 'Saves are stored automatically in this browser.'
-                }
-                sourceLabel="© 2025 Zach Hood · Trimps/Trimps.github.io"
-                sourceHref="https://github.com/Trimps/Trimps.github.io"
-                licenseLabel="GPL-3.0-or-later"
-                licenseHref="/games/trimps/license.txt"
-                bgClass="bg-[#1b1b1b]"
               />
             )}
             {activeGameMeta.id === 'particle-clicker' && (

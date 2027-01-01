@@ -1,3 +1,37 @@
- .button{width: 100px !important;}
-#outsidePanel .button{width: 115px !important;}
-.eventPanel .button {width: 122px !important;}
+body, .tooltip, select.menuBtn {
+	font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Times New Roman", serif;
+}
+
+.button {
+	width: 112px !important;
+	min-height: 20px;
+	font-size: 13px;
+	line-height: 1.25;
+	padding: 6px 8px;
+	box-sizing: border-box;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+#outsidePanel .button {
+	width: 122px !important;
+}
+
+.eventPanel .button {
+	width: auto !important;
+	min-width: 110px;
+	padding: 6px 12px;
+}
+
+div#buildBtns {
+	left: 0px;
+}
+
+div#craftBtns {
+	left: 152px;
+}
+
+div#buyBtns {
+	left: 304px;
+}

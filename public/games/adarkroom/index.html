@@ -84,6 +84,61 @@
   <link rel="stylesheet" type="text/css" href="css/fabricator.css" />
 	
 	<script src="script/localization.js"></script>
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<style>
+		html, body {
+			background: #fff;
+			color: #000;
+			overflow-x: hidden;
+			overflow-y: auto;
+			min-height: 100%;
+		}
+		body {
+			padding-bottom: 44px;
+			box-sizing: border-box;
+		}
+		div#wrapper {
+			margin: 0 auto;
+			transform-origin: top center;
+		}
+		div#saveNotify {
+			z-index: 50;
+		}
+		.menu {
+			background: rgba(255, 255, 255, 0.94);
+			padding: 4px 10px;
+			border-radius: 4px;
+		}
+	</style>
+	<script>
+		(function () {
+			function fitAdrWrapper() {
+				var wrapper = document.getElementById('wrapper');
+				if (!wrapper) return;
+				var vw = document.documentElement.clientWidth || window.innerWidth;
+				var baseW = 940;
+				if (vw > 0 && vw < baseW) {
+					var scale = vw / baseW;
+					wrapper.style.transform = 'scale(' + scale.toFixed(4) + ')';
+					wrapper.style.width = '700px';
+					wrapper.style.marginLeft = '0';
+					wrapper.style.marginRight = '0';
+					wrapper.style.transformOrigin = 'top left';
+					document.body.style.height = Math.ceil(740 * scale) + 'px';
+				} else {
+					wrapper.style.transform = '';
+					wrapper.style.width = '';
+					wrapper.style.marginLeft = 'auto';
+					wrapper.style.marginRight = 'auto';
+					wrapper.style.transformOrigin = 'top center';
+					document.body.style.height = '';
+				}
+			}
+			window.addEventListener('DOMContentLoaded', fitAdrWrapper);
+			window.addEventListener('load', fitAdrWrapper);
+			window.addEventListener('resize', fitAdrWrapper);
+		})();
+	</script>
 	
 </head>
 <body>

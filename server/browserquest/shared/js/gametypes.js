@@ -1,4 +1,8 @@
 
+if (typeof _ === 'undefined' && typeof require === 'function') {
+    var _ = require('../../server/js/vendor/underscore');
+}
+
 Types = {
     Messages: {
         HELLO: 0,

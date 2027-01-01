@@ -1,7 +1,6 @@
 export type GameId =
   | 'tetris'
   | 'adarkroom'
-  | 'trimps'
   | 'particle-clicker'
   | 'browserquest'
   | '2048'
@@ -45,16 +44,6 @@ export const GAMES_CATALOG: readonly GameCatalogItem[] = [
     descJa: '薄暗い部屋の火起こしから始まる、静かで奥深いテキストアドベンチャー。',
     controlsEn: 'Click · Arrows to explore',
     controlsJa: 'クリック・矢印キー（日本語対応）',
-  },
-  {
-    id: 'trimps',
-    category: 'classic',
-    titleEn: 'Trimps',
-    titleJa: 'Trimps',
-    descEn: 'Deep incremental strategy game about managing resources, zones, and your squad.',
-    descJa: '資源や施設、部隊を育てながらマップを攻略する本格放置ストラテジー。',
-    controlsEn: 'Click · Auto-saved locally',
-    controlsJa: 'クリック操作・ローカル自動保存',
   },
   {
     id: 'particle-clicker',

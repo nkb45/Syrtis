@@ -1,5 +1,6 @@
 
-var Utils = require('./utils'),
+var _ = require('./vendor/underscore'),
+    Utils = require('./utils'),
     Types = require("../../shared/js/gametypes");
 
 module.exports = Chest = Item.extend({
